@@ -1,0 +1,19 @@
+{
+  "_lisezmoi": "Hypothèses économiques du simulateur. À relire au moins une fois par an ; modifiables sans relancer l'outil de calcul.",
+  "date": "décembre 2026",
+  "prix_kwh": 0.2001,
+  "prix_kwh_source": "Tarif réglementé, option Base 6 kVA, TTC, barème du 1er août 2026",
+  "tarif_injection": 0.011,
+  "tarif_injection_source": "Obligation d'achat, arrêté du 6 octobre 2021 modifié, demandes déposées depuis le 5 juin 2026",
+  "tarif_injection_annees": 20,
+  "prime_par_kwc": 0,
+  "puissance_max_guichet_kwc": 100,
+  "cout_installation": [[0, 3500], [3, 7500], [6, 11500], [9, 16000], [36, 47000], [100, 110000]],
+  "cout_installation_source": "Milieu des fourchettes de prix posés TTC relevées en 2026 jusqu'à 9 kWc ; simple ordre de grandeur au-delà",
+  "hausse_prix_annuelle": 0.02,
+  "perte_production_annuelle": 0.005,
+  "entretien_annuel_part": 0.005,
+  "onduleur_annee": 13,
+  "onduleur_par_kwc": 150,
+  "duree_annees": 25
+}

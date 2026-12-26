@@ -1,0 +1,4 @@
+nom = "Grand Lac"
+slug = "grand-lac"
+# Un EPCI entier (code SIREN)... ou bien une liste : communes = ["73008", "73051"]
+epci = "200068674"

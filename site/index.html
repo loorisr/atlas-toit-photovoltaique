@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Cadastre solaire</title>
+  <meta name="description" content="Découvrez gratuitement le potentiel solaire de votre toit : ensoleillement, nombre de panneaux, production et économies.">
+  <link rel="icon" href="icone.svg" type="image/svg+xml">
+  <link rel="preload" href="vendor/bricolage-grotesque.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="vendor/maplibre-gl.css">
+  <link rel="stylesheet" href="style.css">
+  <script src="vendor/pmtiles.js" defer></script>
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <main id="volet" tabindex="-1">
+    <header class="entete">
+      <p class="marque">Cadastre solaire</p>
+      <h1 id="territoire">Chargement…</h1>
+      <form id="recherche" role="search" autocomplete="off">
+        <label for="adresse">Votre adresse</label>
+        <div class="champ">
+          <input id="adresse" type="search" role="combobox" aria-expanded="false" aria-controls="propositions"
+                 aria-autocomplete="list" placeholder="Numéro, rue, commune" enterkeyhint="search">
+          <button type="submit">Chercher</button>
+        </div>
+        <ul id="propositions" role="listbox" aria-label="Adresses proposées" hidden></ul>
+        <p id="message" role="status"></p>
+      </form>
+    </header>
+
+    <section id="accueil">
+      <p class="chapeau">Cherchez une adresse, ou zoomez sur la carte et cliquez sur un toit.
+        Vous verrez combien de panneaux il peut accueillir et ce qu’ils rapporteraient.</p>
+      <dl id="bilan" class="chiffres"></dl>
+      <details>
+        <summary>Potentiel par commune</summary>
+        <div class="defile"><table id="communes">
+          <thead><tr><th scope="col">Commune</th><th scope="col">Bâtiments</th><th scope="col">Puissance (MWc)</th><th scope="col">Production (GWh/an)</th></tr></thead>
+          <tbody></tbody>
+        </table></div>
+      </details>
+      <p class="alerte"><strong>Attention au démarchage.</strong> Ce site ne recommande aucun installateur et
+        n’enregistre rien : ni compte, ni cookie, ni adresse.</p>
+    </section>
+
+    <section id="resultat" hidden>
+      <button type="button" class="lien" id="retour">← Choisir un autre toit</button>
+      <h2 id="titre"></h2>
+      <p id="verdict"></p>
+      <div id="classes"></div>
+      <img id="capture" alt="Vue du toit et des panneaux simulés" hidden>
+
+      <form id="manuel" hidden>
+        <h3>Décrivez votre toit</h3>
+        <label class="ligne" for="m-surface"><span>Surface du pan à équiper</span><span class="saisie"><input type="number" id="m-surface" min="5" max="5000" step="1" inputmode="numeric"> m²</span></label>
+        <label class="ligne" for="m-azimut"><span>Orientation</span>
+          <select id="m-azimut"><option value="90">Est</option><option value="135">Sud-est</option><option value="180" selected>Sud</option><option value="225">Sud-ouest</option><option value="270">Ouest</option><option value="315">Nord-ouest</option><option value="0">Nord</option><option value="45">Nord-est</option></select></label>
+        <label class="ligne" for="m-pente"><span>Pente</span>
+          <select id="m-pente"><option value="0">Plat</option><option value="15">Faible (15°)</option><option value="30" selected>Moyenne (30°)</option><option value="45">Forte (45°)</option></select></label>
+        <p class="aide">Les ombres des arbres, des voisins et des montagnes ne sont pas comptées ici.</p>
+      </form>
+
+      <div id="simulateur">
+        <h3>Votre installation</h3>
+        <label class="ligne" for="nombre"><span>Panneaux posés</span><output id="nombre-valeur" for="nombre"></output></label>
+        <input type="range" id="nombre" min="1" max="1" value="1">
+        <p class="aide" id="conseil"></p>
+        <details>
+          <summary>Détail des pans de toit</summary>
+          <div class="defile"><table id="pans">
+            <thead><tr><th scope="col">Orientation</th><th scope="col">Pente</th><th scope="col">Surface</th><th scope="col">Soleil reçu <span class="unite">kWh/m²/an</span></th><th scope="col">Panneaux</th></tr></thead>
+            <tbody></tbody>
+          </table></div>
+        </details>
+
+        <h3>Votre consommation</h3>
+        <label class="ligne" for="kwh"><span>Électricité par an</span><span class="saisie"><input type="number" id="kwh" min="100" step="100" inputmode="numeric"> kWh</span></label>
+        <fieldset id="presence">
+          <legend>En journée</legend>
+          <label><input type="radio" name="presence" value="absent"><span>Peu de monde</span></label>
+          <label><input type="radio" name="presence" value="present"><span>Quelqu’un est là</span></label>
+          <label><input type="radio" name="presence" value="activite"><span>Activité pro</span></label>
+        </fieldset>
+        <label class="ligne" for="eau"><span>Ballon d’eau chaude électrique</span>
+          <select id="eau"><option value="non">Non</option><option value="nuit">Oui, la nuit</option><option value="jour">Oui, en journée</option></select></label>
+        <label class="coche"><input type="checkbox" id="chauffage"> Chauffage électrique</label>
+
+        <h3>Ce que cela donne</h3>
+        <dl id="chiffres" class="chiffres" aria-live="polite"></dl>
+        <figure id="graphique">
+          <figcaption>Production et consommation, mois par mois (kWh)</figcaption>
+          <div id="legende"></div>
+          <div id="barres"></div>
+          <details><summary>Voir les valeurs</summary><div class="defile"><table id="valeurs">
+            <thead><tr><th scope="col">Mois</th><th scope="col">Utilisé sur place</th><th scope="col">Injecté</th><th scope="col">Consommation</th></tr></thead><tbody></tbody>
+          </table></div></details>
+        </figure>
+
+        <h3>Côté budget</h3>
+        <dl id="budget" class="chiffres"></dl>
+        <p class="aide" id="lecture"></p>
+        <details id="hypotheses">
+          <summary>Ajuster le coût et le prix de l’électricité</summary>
+          <label class="ligne" for="cout"><span>Coût posé, TTC</span><span class="saisie"><input type="number" id="cout" min="0" step="100" inputmode="numeric"> €</span></label>
+          <label class="ligne" for="prix"><span>Prix du kWh acheté</span><span class="saisie"><input type="number" id="prix" min="0" max="2" step="0.001" inputmode="decimal"> €</span></label>
+          <p class="aide" id="sources-eco"></p>
+        </details>
+
+        <details id="eau-chaude">
+          <summary>Et pour l’eau chaude solaire ?</summary>
+          <label class="ligne" for="personnes"><span>Personnes dans le logement</span><span class="saisie"><input type="number" id="personnes" min="1" max="12" value="4" inputmode="numeric"></span></label>
+          <p id="thermique"></p>
+        </details>
+      </div>
+
+      <div class="actions">
+        <button type="button" id="partager">Copier le lien</button>
+        <button type="button" id="imprimer">Imprimer ou PDF</button>
+      </div>
+      <h3>Et ensuite ?</h3>
+      <ol class="suite">
+        <li>Prenez un conseil neutre et gratuit auprès de <a href="https://france-renov.gouv.fr/" rel="noopener">France Rénov’</a>.</li>
+        <li>Déposez une déclaration préalable en mairie. Près d’un monument historique, l’avis de l’architecte des Bâtiments de France est requis.</li>
+        <li>Comparez au moins trois devis d’installateurs certifiés RGE. Le site <a href="https://www.photovoltaique.info/fr/" rel="noopener">photovoltaique.info</a> aide à les lire.</li>
+      </ol>
+    </section>
+
+    <footer>
+      <button type="button" class="lien" id="ouvrir-methode">Méthode, sources et limites</button>
+      <p id="mise-a-jour"></p>
+    </footer>
+  </main>
+
+  <div id="cadre">
+    <div id="carte" role="region" aria-label="Carte du potentiel solaire"></div>
+    <div id="outils">
+      <div class="bascule" role="group" aria-label="Fond de carte">
+        <button type="button" data-fond="photo" aria-pressed="true">Photo</button>
+        <button type="button" data-fond="plan" aria-pressed="false">Plan</button>
+      </div>
+      <button type="button" id="soleil" aria-pressed="true">Ensoleillement</button>
+    </div>
+    <div id="echelle"><span id="echelle-min"></span><span id="degrade" aria-hidden="true"></span><span id="echelle-max"></span></div>
+    <p id="invite" hidden>Zoomez pour choisir un toit</p>
+  </div>
+
+  <dialog id="methode" aria-labelledby="methode-titre">
+    <form method="dialog"><button aria-label="Fermer">Fermer</button></form>
+    <h2 id="methode-titre">Méthode, sources et limites</h2>
+    <p>Tout est calculé à l’avance à partir de données publiques, puis publié sous forme de fichiers. La simulation tourne dans votre navigateur.</p>
+    <h3>Ensoleillement</h3>
+    <p>Le relevé laser LiDAR HD de l’IGN décrit chaque toit, arbre et cheminée avec un point d’altitude tous les 50 cm. Pour chaque point de toit, l’outil cherche ce qui masque le ciel dans 60 directions : les obstacles proches, puis les montagnes jusqu’à 40 km. Il cumule ensuite le rayonnement mesuré par satellite <span data-annees></span>, au fil de la course du soleil.</p>
+    <h3>Panneaux</h3>
+    <p>Les pans de toit sont reconnus automatiquement. L’outil y pose des panneaux de <span data-panneau></span> en restant à 50 cm environ des bords et des obstacles, sur les seules surfaces appropriées. La production compte <span data-pertes></span> de pertes (température, onduleur, câbles, salissures).</p>
+    <h3>Autoconsommation</h3>
+    <p>Production et consommation sont comparées heure par heure, sur trois journées types par mois (couverte, moyenne, claire). Le résultat est réduit de 10 % pour tenir compte des variations à l’intérieur de l’heure. Les profils de consommation sont des profils types, pas les vôtres.</p>
+    <h3>Budget</h3>
+    <p data-eco></p>
+    <h3>Limites</h3>
+    <ul>
+      <li>Le relevé laser date de quelques années : une construction, une extension ou un arbre coupé depuis n’apparaissent pas.</li>
+      <li>Les arbres sont considérés opaques toute l’année.</li>
+      <li>L’état de la charpente, l’amiante, la neige et les règles d’urbanisme ne sont pas pris en compte.</li>
+      <li>Ces résultats donnent un ordre de grandeur. Ils ne remplacent pas l’étude d’un professionnel.</li>
+    </ul>
+    <h3>Sources</h3>
+    <ul>
+      <li>LiDAR HD, BD TOPO®, RGE ALTI®, BD ORTHO® et Plan IGN : IGN, Licence Ouverte 2.0.</li>
+      <li>Rayonnement : EUMETSAT CM SAF, SARAH-3. Température : ERA5, Copernicus. Fournis par Open-Meteo, CC BY 4.0.</li>
+      <li>Adresses : Base Adresse Nationale, service de géocodage de l’IGN. Votre recherche lui est transmise.</li>
+      <li>Communes : geo.api.gouv.fr.</li>
+    </ul>
+  </dialog>
+  <noscript>Ce site a besoin de JavaScript pour afficher la carte et faire la simulation.</noscript>
+</body>
+</html>

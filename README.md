@@ -1,1 +1,111 @@
-# cadastre-solaire
+# Cadastre solaire
+
+Un cadastre solaire libre et gratuit, pour n'importe quel territoire de France métropolitaine couvert par le LiDAR HD de l'IGN.
+On cherche son adresse, on clique sur son toit, et on voit combien de panneaux il peut porter, ce qu'ils produiraient et ce qu'ils rapporteraient.
+
+- **`site/`** : une page statique. Ni serveur d'application, ni base de données, ni clé d'API, ni étape de construction.
+- **`outil/`** : un programme Python hors ligne qui télécharge les données ouvertes, calcule tout et écrit trois fichiers dans `site/data/`.
+
+```
+données ouvertes ──► outil (hors ligne) ──► potentiel.pmtiles   image de l'ensoleillement
+                                            batiments.pmtiles   toits, pans, panneaux posés
+                                            territoire.json     climat, réglages, bilan par commune
+                                                  │
+                                                  ▼
+                               page statique : carte + simulation dans le navigateur
+```
+
+[PMTiles](https://docs.protomaps.com/pmtiles/) range toutes les tuiles d'une carte dans un seul fichier, lu par morceaux grâce aux requêtes HTTP `Range`. C'est ce qui permet de se passer de serveur.
+
+## Voir le site
+
+```bash
+cd outil
+python3 -m venv .venv && . .venv/bin/activate
+pip install -e ".[dev]"
+cadastre-solaire servir          # http://localhost:8000
+```
+
+`python -m http.server` ne convient pas : il ignore les requêtes `Range`.
+
+## Calculer un territoire
+
+Un territoire se décrit en quelques lignes (`outil/territoires/`) :
+
+```toml
+nom = "Grand Lac"
+slug = "grand-lac"
+epci = "200068674"          # ou : communes = ["73008", "73051"]
+
+[parametres]                # facultatif, voir config.py
+panneau_wc = 450
+```
+
+```bash
+cadastre-solaire tout territoires/grand-lac.toml
+```
+
+La commande enchaîne `telecharger`, `calculer` et `publier`, qui existent aussi séparément. Tout est mis en cache dans `outil/cache/` : une étape interrompue reprend où elle en était.
+
+Mesuré sur Grand Lac (28 communes, 348 km², 35 135 toits) avec 4 cœurs :
+
+| Étape | Durée | Volume |
+|---|---|---|
+| `telecharger` | 4 min 30 | 3 Go de cache |
+| `calculer` | 2 min | – |
+| `publier` | 1 min | 28 Mo dans `site/data/` |
+
+## Mettre en ligne
+
+Le dossier `site/` se dépose tel quel sur n'importe quel hébergement qui accepte les requêtes `Range` (GitHub Pages, Netlify, Cloudflare, OVH, Nginx, Apache…).
+Pour GitHub Pages, activez *Settings → Pages → Source : GitHub Actions* ; le workflow `site.yml` publie alors à chaque changement sur `main`.
+
+## Entretenir
+
+`site/economie.json` contient le prix de l'électricité, le tarif d'achat et les coûts d'installation. **Ces valeurs bougent : relisez-les au moins une fois par an.** Elles se modifient sans relancer l'outil.
+
+## Méthode
+
+1. **Relief et obstacles.** Le MNS LiDAR HD (un point tous les 50 cm) donne la forme des toits, des arbres et des cheminées. Pour chaque point de toit, on cherche l'horizon dans 60 directions : obstacles jusqu'à 120 m, puis montagnes jusqu'à 40 km avec courbure terrestre.
+2. **Rayonnement.** Dix ans de mesures satellite horaires (SARAH-3) sont résumés en une année type. Le rayonnement direct est ajouté quand le soleil dépasse l'horizon du point, le diffus selon la part de ciel visible (modèle de Hay-Davies).
+3. **Pans de toit.** Ajustement de plans locaux, croissance de régions, fusion des voisins coplanaires. L'emprise BD TOPO suit les murs, donc chaque pan peut déborder de 2,5 m s'il reste dans son plan.
+4. **Calepinage.** Sur chaque pan, on cherche la grille qui pose le plus de panneaux, à 50 cm environ des bords et obstacles, là où l'ensoleillement atteint 70 % du meilleur plan possible (« approprié ») ; « très approprié » commence à 80 %. Un toit plat reçoit des rangées inclinées à 10°.
+5. **Simulation.** Dans le navigateur : production et consommation heure par heure sur 36 journées types, autoconsommation, budget sur 25 ans, chauffe-eau solaire (méthode f-chart).
+
+Un bâtiment sans résultat reste cliquable : trop récent pour le relevé laser, ou toit non reconnu. Le site l'explique et propose de décrire le pan à la main (surface, pente, orientation), alors sans ombrage.
+
+### Vérifications
+
+- Énergie : le rayonnement recomposé sur un plan horizontal redonne le global mesuré à 0,1 % près (1 365 pour 1 364 kWh/m²/an).
+- Noyau d'ombrage : comparé à la formule analytique sans obstacle, puis à des murs et des crêtes dont l'effet est connu (`outil/tests/`).
+- Comparaison avec le jeu national « potentiel solaire des bâtiments » diffusé par l'IGN, sur deux dalles du centre d'Aix-les-Bains : même classement des bâtiments (corrélation de rang 0,82 et 0,86). Les valeurs absolues ne sont pas comparables, faute de documentation sur l'unité de ce jeu.
+- **À faire** : comparaison avec PVGIS, dont l'interface était en maintenance lors du premier calcul.
+
+### Limites connues
+
+- Le relevé laser a quelques années : une construction ou un arbre abattu depuis n'apparaît pas.
+- Les arbres sont opaques toute l'année, ce qui pénalise un peu les toits bordés de feuillus en hiver.
+- Un seul point climatique par territoire.
+- Les pertes de production sont forfaitaires (20 %).
+- Les profils de consommation sont génériques, et le coût au-delà de 9 kWc est un ordre de grandeur.
+- Les ombrières de parking ne sont pas traitées.
+
+## Tests
+
+```bash
+cd outil && pytest            # modèle physique, segmentation, calepinage, tuiles
+cd site && node --test        # simulation
+```
+
+## Sources et licences
+
+| Donnée | Producteur | Licence |
+|---|---|---|
+| LiDAR HD, BD TOPO®, RGE ALTI®, BD ALTI®, BD ORTHO®, Plan IGN | IGN | Licence Ouverte 2.0 |
+| Rayonnement SARAH-3 | EUMETSAT CM SAF, via [Open-Meteo](https://open-meteo.com/) | CC BY 4.0 |
+| Température ERA5 | Copernicus / ECMWF, via Open-Meteo | CC BY 4.0 |
+| Contours des communes | geo.api.gouv.fr | Licence Ouverte 2.0 |
+| Adresses | Base Adresse Nationale | Licence Ouverte 2.0 |
+
+L'API gratuite d'Open-Meteo est réservée aux usages non commerciaux. Elle ne sert qu'au calcul (une dizaine de requêtes), jamais au site.
+Les bibliothèques embarquées sont listées dans `site/vendor/LISEZMOI.md`.
