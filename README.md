@@ -59,6 +59,7 @@ Mesuré sur Grand Lac (28 communes, 348 km², 35 135 toits) avec 4 cœurs :
 
 Le dossier `site/` se dépose tel quel sur n'importe quel hébergement qui accepte les requêtes `Range` (GitHub Pages, Netlify, Cloudflare, OVH, Nginx, Apache…).
 Pour GitHub Pages, activez *Settings → Pages → Source : GitHub Actions* ; le workflow `site.yml` publie alors à chaque changement sur `main`.
+Tant que Pages n'est pas activé, le workflow se limite aux tests. Après l'activation, lancez-le une fois à la main (*Actions → Site → Run workflow*).
 
 ## Entretenir
 

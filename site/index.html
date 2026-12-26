@@ -2,151 +2,163 @@
 <html lang="fr">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Cadastre solaire</title>
   <meta name="description" content="Découvrez gratuitement le potentiel solaire de votre toit : ensoleillement, nombre de panneaux, production et économies.">
+  <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#1c1a24" media="(prefers-color-scheme: dark)">
   <link rel="icon" href="icone.svg" type="image/svg+xml">
-  <link rel="preload" href="vendor/bricolage-grotesque.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="vendor/instrument-sans.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="vendor/maplibre-gl.css">
   <link rel="stylesheet" href="style.css">
   <script src="vendor/pmtiles.js" defer></script>
   <script type="module" src="app.js"></script>
 </head>
 <body>
-  <main id="volet" tabindex="-1">
-    <header class="entete">
-      <p class="marque">Cadastre solaire</p>
-      <h1 id="territoire">Chargement…</h1>
-      <form id="recherche" role="search" autocomplete="off">
-        <label for="adresse">Votre adresse</label>
-        <div class="champ">
-          <input id="adresse" type="search" role="combobox" aria-expanded="false" aria-controls="propositions"
-                 aria-autocomplete="list" placeholder="Numéro, rue, commune" enterkeyhint="search">
-          <button type="submit">Chercher</button>
-        </div>
-        <ul id="propositions" role="listbox" aria-label="Adresses proposées" hidden></ul>
-        <p id="message" role="status"></p>
-      </form>
-    </header>
-
-    <section id="accueil">
-      <p class="chapeau">Cherchez une adresse, ou zoomez sur la carte et cliquez sur un toit.
-        Vous verrez combien de panneaux il peut accueillir et ce qu’ils rapporteraient.</p>
-      <dl id="bilan" class="chiffres"></dl>
-      <details>
-        <summary>Potentiel par commune</summary>
-        <div class="defile"><table id="communes">
-          <thead><tr><th scope="col">Commune</th><th scope="col">Bâtiments</th><th scope="col">Puissance (MWc)</th><th scope="col">Production (GWh/an)</th></tr></thead>
-          <tbody></tbody>
-        </table></div>
-      </details>
-      <p class="alerte"><strong>Attention au démarchage.</strong> Ce site ne recommande aucun installateur et
-        n’enregistre rien : ni compte, ni cookie, ni adresse.</p>
-    </section>
-
-    <section id="resultat" hidden>
-      <button type="button" class="lien" id="retour">← Choisir un autre toit</button>
-      <h2 id="titre"></h2>
-      <p id="verdict"></p>
-      <div id="classes"></div>
-      <img id="capture" alt="Vue du toit et des panneaux simulés" hidden>
-
-      <form id="manuel" hidden>
-        <h3>Décrivez votre toit</h3>
-        <label class="ligne" for="m-surface"><span>Surface du pan à équiper</span><span class="saisie"><input type="number" id="m-surface" min="5" max="5000" step="1" inputmode="numeric"> m²</span></label>
-        <label class="ligne" for="m-azimut"><span>Orientation</span>
-          <select id="m-azimut"><option value="90">Est</option><option value="135">Sud-est</option><option value="180" selected>Sud</option><option value="225">Sud-ouest</option><option value="270">Ouest</option><option value="315">Nord-ouest</option><option value="0">Nord</option><option value="45">Nord-est</option></select></label>
-        <label class="ligne" for="m-pente"><span>Pente</span>
-          <select id="m-pente"><option value="0">Plat</option><option value="15">Faible (15°)</option><option value="30" selected>Moyenne (30°)</option><option value="45">Forte (45°)</option></select></label>
-        <p class="aide">Les ombres des arbres, des voisins et des montagnes ne sont pas comptées ici.</p>
-      </form>
-
-      <div id="simulateur">
-        <h3>Votre installation</h3>
-        <label class="ligne" for="nombre"><span>Panneaux posés</span><output id="nombre-valeur" for="nombre"></output></label>
-        <input type="range" id="nombre" min="1" max="1" value="1">
-        <p class="aide" id="conseil"></p>
-        <details>
-          <summary>Détail des pans de toit</summary>
-          <div class="defile"><table id="pans">
-            <thead><tr><th scope="col">Orientation</th><th scope="col">Pente</th><th scope="col">Surface</th><th scope="col">Soleil reçu <span class="unite">kWh/m²/an</span></th><th scope="col">Panneaux</th></tr></thead>
-            <tbody></tbody>
-          </table></div>
-        </details>
-
-        <h3>Votre consommation</h3>
-        <label class="ligne" for="kwh"><span>Électricité par an</span><span class="saisie"><input type="number" id="kwh" min="100" step="100" inputmode="numeric"> kWh</span></label>
-        <fieldset id="presence">
-          <legend>En journée</legend>
-          <label><input type="radio" name="presence" value="absent"><span>Peu de monde</span></label>
-          <label><input type="radio" name="presence" value="present"><span>Quelqu’un est là</span></label>
-          <label><input type="radio" name="presence" value="activite"><span>Activité pro</span></label>
-        </fieldset>
-        <label class="ligne" for="eau"><span>Ballon d’eau chaude électrique</span>
-          <select id="eau"><option value="non">Non</option><option value="nuit">Oui, la nuit</option><option value="jour">Oui, en journée</option></select></label>
-        <label class="coche"><input type="checkbox" id="chauffage"> Chauffage électrique</label>
-
-        <h3>Ce que cela donne</h3>
-        <dl id="chiffres" class="chiffres" aria-live="polite"></dl>
-        <figure id="graphique">
-          <figcaption>Production et consommation, mois par mois (kWh)</figcaption>
-          <div id="legende"></div>
-          <div id="barres"></div>
-          <details><summary>Voir les valeurs</summary><div class="defile"><table id="valeurs">
-            <thead><tr><th scope="col">Mois</th><th scope="col">Utilisé sur place</th><th scope="col">Injecté</th><th scope="col">Consommation</th></tr></thead><tbody></tbody>
-          </table></div></details>
-        </figure>
-
-        <h3>Côté budget</h3>
-        <dl id="budget" class="chiffres"></dl>
-        <p class="aide" id="lecture"></p>
-        <details id="hypotheses">
-          <summary>Ajuster le coût et le prix de l’électricité</summary>
-          <label class="ligne" for="cout"><span>Coût posé, TTC</span><span class="saisie"><input type="number" id="cout" min="0" step="100" inputmode="numeric"> €</span></label>
-          <label class="ligne" for="prix"><span>Prix du kWh acheté</span><span class="saisie"><input type="number" id="prix" min="0" max="2" step="0.001" inputmode="decimal"> €</span></label>
-          <p class="aide" id="sources-eco"></p>
-        </details>
-
-        <details id="eau-chaude">
-          <summary>Et pour l’eau chaude solaire ?</summary>
-          <label class="ligne" for="personnes"><span>Personnes dans le logement</span><span class="saisie"><input type="number" id="personnes" min="1" max="12" value="4" inputmode="numeric"></span></label>
-          <p id="thermique"></p>
-        </details>
-      </div>
-
-      <div class="actions">
-        <button type="button" id="partager">Copier le lien</button>
-        <button type="button" id="imprimer">Imprimer ou PDF</button>
-      </div>
-      <h3>Et ensuite ?</h3>
-      <ol class="suite">
-        <li>Prenez un conseil neutre et gratuit auprès de <a href="https://france-renov.gouv.fr/" rel="noopener">France Rénov’</a>.</li>
-        <li>Déposez une déclaration préalable en mairie. Près d’un monument historique, l’avis de l’architecte des Bâtiments de France est requis.</li>
-        <li>Comparez au moins trois devis d’installateurs certifiés RGE. Le site <a href="https://www.photovoltaique.info/fr/" rel="noopener">photovoltaique.info</a> aide à les lire.</li>
-      </ol>
-    </section>
-
-    <footer>
-      <button type="button" class="lien" id="ouvrir-methode">Méthode, sources et limites</button>
-      <p id="mise-a-jour"></p>
-    </footer>
-  </main>
+  <svg hidden aria-hidden="true"><symbol id="i-loupe" viewBox="0 0 24 24"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></symbol><symbol id="i-retour" viewBox="0 0 24 24"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></symbol><symbol id="i-lien" viewBox="0 0 24 24"><path d="m11 6 1.5-1.5a5 5 0 0 1 8.415 3.51A5 5 0 0 1 19.5 11.5L18 13"/><path d="m13 18-1.5 1.5a5 5 0 0 1-8.415-3.51A5 5 0 0 1 4.5 12.5L6 11"/><path d="m9 15 6-6"/></symbol><symbol id="i-imprimante" viewBox="0 0 24 24"><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><path d="M6 9V3a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v6"/><rect x="6" y="14" width="12" height="8" rx="1"/></symbol><symbol id="i-soleil" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></symbol><symbol id="i-fleche" viewBox="0 0 24 24"><path d="M12 20V4"/><path d="m5 11 7-7 7 7"/></symbol><symbol id="i-croix" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol></svg>
 
   <div id="cadre">
     <div id="carte" role="region" aria-label="Carte du potentiel solaire"></div>
     <div id="outils">
-      <div class="bascule" role="group" aria-label="Fond de carte">
+      <div class="segments" role="group" aria-label="Fond de carte">
         <button type="button" data-fond="photo" aria-pressed="true">Photo</button>
         <button type="button" data-fond="plan" aria-pressed="false">Plan</button>
       </div>
-      <button type="button" id="soleil" aria-pressed="true">Ensoleillement</button>
+      <button type="button" id="soleil" aria-pressed="true"><svg><use href="#i-soleil"/></svg>Ensoleillement</button>
     </div>
-    <div id="echelle"><span id="echelle-min"></span><span id="degrade" aria-hidden="true"></span><span id="echelle-max"></span></div>
-    <p id="invite" hidden>Zoomez pour choisir un toit</p>
+    <div id="bas">
+      <p id="invite" hidden>Zoomez pour choisir un toit</p>
+      <div id="echelle"><span id="echelle-min">Peu de soleil</span><span id="degrade" aria-hidden="true"></span><span id="echelle-max">Beaucoup</span></div>
+    </div>
   </div>
 
+  <main id="volet">
+    <header class="entete">
+      <p class="marque"><img src="icone.svg" alt="" width="28" height="28"><span>Cadastre solaire</span> <span id="territoire"></span></p>
+      <form id="recherche" role="search" autocomplete="off">
+        <label for="adresse" class="cache">Votre adresse</label>
+        <div class="champ">
+          <svg><use href="#i-loupe"/></svg>
+          <input id="adresse" type="search" role="combobox" aria-expanded="false" aria-controls="propositions"
+                 aria-autocomplete="list" placeholder="Cherchez votre adresse" enterkeyhint="search">
+        </div>
+        <ul id="propositions" role="listbox" aria-label="Adresses proposées" hidden></ul>
+      </form>
+    </header>
+
+    <div id="contenu" tabindex="-1">
+      <section id="accueil">
+        <h1>Que vaut votre toit au soleil ?</h1>
+        <p>Cherchez une adresse ou touchez un toit sur la carte. Vous verrez combien de panneaux il peut accueillir, et s’ils se remboursent.</p>
+        <dl id="bilan" class="chiffres"></dl>
+        <div id="ensemble"></div>
+        <h2 class="petit">Production possible par commune <span class="unite">GWh par an</span></h2>
+        <ol id="communes"></ol>
+        <p class="alerte"><strong>Attention au démarchage.</strong> Ce site ne recommande aucun installateur et
+          n’enregistre rien : ni compte, ni cookie, ni adresse.</p>
+      </section>
+
+      <section id="resultat" hidden>
+        <div class="titre">
+          <button type="button" class="icone" id="retour" aria-label="Choisir un autre toit"><svg><use href="#i-retour"/></svg></button>
+          <div><h2 id="titre"></h2><p id="sous-titre"></p></div>
+          <button type="button" class="icone" id="partager" aria-label="Copier le lien" title="Copier le lien"><svg><use href="#i-lien"/></svg></button>
+          <button type="button" class="icone" id="imprimer" aria-label="Imprimer ou enregistrer en PDF" title="Imprimer ou PDF"><svg><use href="#i-imprimante"/></svg></button>
+        </div>
+        <img id="capture" alt="Vue du toit et des panneaux simulés" hidden>
+
+        <div id="installation">
+          <label for="nombre"><output id="nombre-valeur" for="nombre"></output> <span id="puissance"></span></label>
+          <input type="range" id="nombre" min="1" max="1" value="1">
+          <p id="conseil"></p>
+          <dl id="essentiel" class="chiffres" aria-live="polite"></dl>
+        </div>
+
+        <div id="onglets" class="segments" role="tablist" aria-label="Détail de la simulation">
+          <button type="button" role="tab" id="o-toit" aria-controls="p-toit" aria-selected="true">Toit</button>
+          <button type="button" role="tab" id="o-conso" aria-controls="p-conso" aria-selected="false" tabindex="-1">Consommation</button>
+          <button type="button" role="tab" id="o-budget" aria-controls="p-budget" aria-selected="false" tabindex="-1">Budget</button>
+        </div>
+
+        <div class="panneau" role="tabpanel" id="p-toit" aria-labelledby="o-toit">
+          <p id="verdict"></p>
+          <div id="classes"></div>
+          <form id="manuel" hidden>
+            <label class="ligne" for="m-surface"><span>Surface du pan à équiper</span><span class="saisie"><input type="number" id="m-surface" min="5" max="5000" step="1" inputmode="numeric"> m²</span></label>
+            <label class="ligne" for="m-azimut"><span>Orientation</span>
+              <select id="m-azimut"><option value="90">Est</option><option value="135">Sud-est</option><option value="180" selected>Sud</option><option value="225">Sud-ouest</option><option value="270">Ouest</option><option value="315">Nord-ouest</option><option value="0">Nord</option><option value="45">Nord-est</option></select></label>
+            <label class="ligne" for="m-pente"><span>Pente</span>
+              <select id="m-pente"><option value="0">Plat</option><option value="15">Faible (15°)</option><option value="30" selected>Moyenne (30°)</option><option value="45">Forte (45°)</option></select></label>
+            <p class="aide">Les ombres des arbres, des voisins et des montagnes ne sont pas comptées ici.</p>
+          </form>
+          <div class="si-apte">
+            <h3>Pans de toit</h3>
+            <div class="defile"><table id="pans">
+              <thead><tr><th scope="col">Orientation</th><th scope="col">Pente</th><th scope="col">Surface</th><th scope="col">Soleil <span class="unite">kWh/m²/an</span></th><th scope="col">Panneaux</th></tr></thead>
+              <tbody></tbody>
+            </table></div>
+            <p class="aide" id="rendement"></p>
+            <h3>Eau chaude solaire</h3>
+            <label class="ligne" for="personnes"><span>Personnes dans le logement</span><span class="saisie"><input type="number" id="personnes" min="1" max="12" value="4" inputmode="numeric"></span></label>
+            <p id="thermique" class="aide"></p>
+          </div>
+        </div>
+
+        <div class="panneau" role="tabpanel" id="p-conso" aria-labelledby="o-conso" hidden>
+          <label class="ligne" for="kwh"><span>Électricité par an</span><span class="saisie"><input type="number" id="kwh" min="100" step="100" inputmode="numeric"> kWh</span></label>
+          <label class="ligne" for="eau"><span>Ballon d’eau chaude</span>
+            <select id="eau"><option value="non">Pas électrique</option><option value="nuit">Électrique, la nuit</option><option value="jour">Électrique, en journée</option></select></label>
+          <label class="ligne" for="chauffage"><span>Chauffage électrique</span><input type="checkbox" role="switch" id="chauffage"></label>
+          <fieldset id="presence">
+            <legend>En journée</legend>
+            <div class="segments">
+              <label><input type="radio" name="presence" value="absent"><span>Peu de monde</span></label>
+              <label><input type="radio" name="presence" value="present"><span>Quelqu’un est là</span></label>
+              <label><input type="radio" name="presence" value="activite"><span>Activité pro</span></label>
+            </div>
+          </fieldset>
+          <dl id="chiffres" class="chiffres"></dl>
+          <figure id="graphique">
+            <figcaption>Production et consommation <span class="unite">kWh par mois</span></figcaption>
+            <div id="legende"></div>
+            <div id="barres" class="trace"></div>
+            <details><summary>Voir les valeurs</summary><div class="defile"><table id="valeurs">
+              <thead><tr><th scope="col">Mois</th><th scope="col">Utilisé sur place</th><th scope="col">Injecté</th><th scope="col">Consommation</th></tr></thead><tbody></tbody>
+            </table></div></details>
+          </figure>
+        </div>
+
+        <div class="panneau" role="tabpanel" id="p-budget" aria-labelledby="o-budget" hidden>
+          <dl id="budget" class="chiffres"></dl>
+          <figure>
+            <figcaption>Bilan cumulé <span class="unite">euros, coût de départ déduit</span></figcaption>
+            <div id="cumul" class="trace"></div>
+          </figure>
+          <p class="aide" id="lecture"></p>
+          <h3>Vos chiffres</h3>
+          <label class="ligne" for="cout"><span>Coût posé, TTC</span><span class="saisie"><input type="number" id="cout" min="0" step="100" inputmode="numeric"> €</span></label>
+          <label class="ligne" for="prix"><span>Prix du kWh acheté</span><span class="saisie"><input type="number" id="prix" min="0" max="2" step="0.001" inputmode="decimal"> €</span></label>
+          <p class="aide" id="sources-eco"></p>
+          <h3>Et ensuite ?</h3>
+          <ol class="suite">
+            <li>Prenez un conseil neutre et gratuit auprès de <a href="https://france-renov.gouv.fr/" rel="noopener">France Rénov’</a>.</li>
+            <li>Déposez une déclaration préalable en mairie. Près d’un monument historique, l’avis de l’architecte des Bâtiments de France est requis.</li>
+            <li>Comparez au moins trois devis d’installateurs certifiés RGE. Le site <a href="https://www.photovoltaique.info/fr/" rel="noopener">photovoltaique.info</a> aide à les lire.</li>
+          </ol>
+        </div>
+      </section>
+
+      <footer>
+        <button type="button" class="lien" id="ouvrir-methode">Méthode, sources et limites</button>
+        <p id="mise-a-jour"></p>
+      </footer>
+    </div>
+  </main>
+
+  <p id="message" role="status"></p>
+
   <dialog id="methode" aria-labelledby="methode-titre">
-    <form method="dialog"><button aria-label="Fermer">Fermer</button></form>
+    <form method="dialog"><button class="icone" aria-label="Fermer"><svg><use href="#i-croix"/></svg></button></form>
     <h2 id="methode-titre">Méthode, sources et limites</h2>
     <p>Tout est calculé à l’avance à partir de données publiques, puis publié sous forme de fichiers. La simulation tourne dans votre navigateur.</p>
     <h3>Ensoleillement</h3>

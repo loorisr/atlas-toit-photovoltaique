@@ -67,6 +67,9 @@ test("rentabilité : calcul à la main sans inflation ni usure", () => {
   const r = rentabilite({ production: 4000, autoconsomme: 2000 }, 3, h, 4200);
   proche(r.gain, 25 * 400 + 20 * 20 - 4200, 1e-6);
   proche(r.retour, 10, 1e-6);
+  assert.equal(r.cumuls.length, h.duree_annees + 1);
+  assert.equal(r.cumuls[0], -4200);
+  assert.equal(r.cumuls.at(-1), r.gain);
   assert.equal(rentabilite({ production: 100, autoconsomme: 10 }, 3, h, 4200).retour, null);
 });
 

@@ -129,10 +129,11 @@ class Projet:
                  for x, y in tuiles.tuiles_couvrant(web, tuiles.ZOOM_RACINE)]
             v = [pool.submit(tuiles.vecteurs_racine, self.resultats, x, y, ctx.optimum, seuils)
                  for x, y in tuiles.tuiles_couvrant(web, tuiles.ZOOM_VECTEUR[0])]
+            v.append(pool.submit(tuiles.points, self.resultats, ctx.optimum, seuils))
             _suivre("tuiles", r + v, len(r) + len(v))
         for nom, taches, genre, zooms in (
             ("potentiel", r, "raster", (tuiles.ZOOM_RACINE, tuiles.ZOOM_RASTER)),
-            ("batiments", v, "vecteur", tuiles.ZOOM_VECTEUR),
+            ("batiments", v, "vecteur", (tuiles.ZOOM_POINTS[0], tuiles.ZOOM_VECTEUR[1])),
         ):
             liste = [t for tache in taches for t in tache.result()]
             if not liste:
@@ -146,7 +147,11 @@ class Projet:
         ctx, p, c = self.contexte, self.t.parametres, self.contexte.climat
         noms = {o["properties"]["code"]: o["properties"]["nom"] for o in self.objets}
         vide = {"batiments": 0, "surface": 0.0, "classes": [0, 0, 0], "kwc": 0.0, "mwh": 0.0}
-        bilan = {code: {"code": code, "nom": nom, **vide, "classes": [0, 0, 0]} for code, nom in noms.items()}
+        bilan = {
+            code: {"code": code, "nom": noms[code], "bornes": [round(v, 4) for v in tuiles.bornes_wgs84(contour)],
+                   **vide, "classes": [0, 0, 0]}
+            for code, contour in self.contours
+        }
         for d in self.dalles:
             for b in calcul.relire(self.resultats / f"{d[0]}_{d[1]}.json.z"):
                 if b["motif"]:

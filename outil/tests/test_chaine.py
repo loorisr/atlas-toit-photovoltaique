@@ -97,6 +97,15 @@ def test_publication_relue(dalle, tmp_path):
     assert len(json.loads(maison["properties"]["pans"])) == 2 and maison["properties"]["motif"] == ""
 
 
+def test_vue_d_ensemble(dalle, tmp_path):
+    ctx, resultat = dalle
+    calcul.enregistrer(tmp_path / "r", KX, KY, *resultat)
+    t = tuiles.points(tmp_path / "r", ctx.optimum, (0.7, 0.8))
+    assert len(t) == 6  # un seul toit, donc une tuile par zoom
+    points = mapbox_vector_tile.decode(gzip.decompress(t[-1][1]))["points"]["features"]
+    assert len(points) == 1 and points[0]["properties"]["c"] in (0, 1, 2)
+
+
 def test_altitudes_en_cache(tmp_path):
     z = np.random.default_rng(1).uniform(230, 900, (50, 60)).astype("f4")
     z[3, 4] = -99999

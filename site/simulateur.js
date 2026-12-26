@@ -159,6 +159,7 @@ export function rentabilite(resultat, kwc, eco, coutTotal = cout(kwc, eco.cout_i
   const vente = kwc <= eco.puissance_max_guichet_kwc ? injecte * eco.tarif_injection : 0;
   let cumul = -investissement;
   let retour = null;
+  const cumuls = [cumul]; // bilan à la fin de chaque année
   for (let a = 1; a <= eco.duree_annees; a++) {
     const usure = (1 - eco.perte_production_annuelle) ** (a - 1);
     let flux = economie * usure * (1 + eco.hausse_prix_annuelle) ** (a - 1);
@@ -168,8 +169,9 @@ export function rentabilite(resultat, kwc, eco, coutTotal = cout(kwc, eco.cout_i
     if (cumul < 0 && cumul + flux >= 0) retour = a - 1 + -cumul / flux;
     else if (cumul + flux < 0) retour = null;
     cumul += flux;
+    cumuls.push(cumul);
   }
-  return { cout: coutTotal, economie, vente, gain: cumul, retour };
+  return { cout: coutTotal, economie, vente, gain: cumul, retour, cumuls };
 }
 
 /** Nombre de panneaux qui maximise le gain sur la durée de vie (au moins 1). */

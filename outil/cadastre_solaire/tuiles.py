@@ -22,6 +22,7 @@ from .noyaux import PAS
 ZOOM_RACINE = 14  # unité de travail (environ 1,7 km)
 ZOOM_RASTER = 17  # en tuiles de 512 px : 0,42 m par pixel à 46° nord
 ZOOM_VECTEUR = (13, 16)
+ZOOM_POINTS = (7, 12)  # vue d'ensemble : un point par toit
 COTE = 512
 MONDE = 20037508.342789244
 L93_VERS_WEB = Transformer.from_crs(2154, 3857, always_xy=True)
@@ -188,6 +189,40 @@ def vecteurs_racine(resultats: Path, x: int, y: int, optimum: float, seuils: tup
     return sortie
 
 
+def points(resultats: Path, optimum: float, seuils: tuple[float, float]) -> list[tuple[int, bytes]]:
+    """Tuiles de la vue d'ensemble. Les toits trop proches pour être distingués sont regroupés."""
+    xy, classes = [], []
+    for fichier in sorted(resultats.glob("*.json.z")):
+        for b in relire(fichier):
+            if not b["motif"]:
+                c = shapely.from_wkb(bytes.fromhex(b["geo"])).centroid
+                xy.append((c.x, c.y))
+                classes.append(int(np.digitize(b["irr"] / optimum, seuils)))
+    if not xy:
+        return []
+    x, y = L93_VERS_WEB.transform(*np.array(xy).T)
+    classes = np.array(classes)
+    sortie = []
+    for z in range(ZOOM_POINTS[0], ZOOM_POINTS[1] + 1):
+        maille = 2 * MONDE / 2**z / 512
+        cases, inverse = np.unique(np.floor(np.stack([x + MONDE, MONDE - y], 1) / maille).astype(int), axis=0,
+                                   return_inverse=True)
+        inverse = inverse.ravel()
+        nombre = np.bincount(inverse)
+        cx, cy = np.bincount(inverse, x) / nombre, np.bincount(inverse, y) / nombre
+        classe = np.round(np.bincount(inverse, classes) / nombre).astype(int)
+        for tx, ty in np.unique(cases // 512, axis=0).tolist():
+            ici = np.flatnonzero((cases // 512 == (tx, ty)).all(1))
+            objets = [{"geometry": shapely.Point(cx[k], cy[k]), "properties": {"c": int(classe[k])}}
+                      for k in ici[np.argsort(classe[ici], kind="stable")]]
+            donnees = mapbox_vector_tile.encode(
+                [{"name": "points", "features": objets}],
+                default_options={"quantize_bounds": tuile_vers_web(z, tx, ty), "extents": 4096},
+            )
+            sortie.append((zxy_to_tileid(z, tx, ty), gzip.compress(donnees, 9, mtime=0)))
+    return sortie
+
+
 # --- Archives ----------------------------------------------------------------
 
 
@@ -202,7 +237,10 @@ def ecrire_pmtiles(chemin: Path, tuiles: list[tuple[int, bytes]], genre: str, zo
             w.write_tile(tid, donnees)
         metadonnees = {"attribution": attribution, "name": chemin.stem}
         if genre == "vecteur":
-            metadonnees["vector_layers"] = [{"id": "batiments", "fields": {}, "minzoom": zooms[0], "maxzoom": zooms[1]}]
+            metadonnees["vector_layers"] = [
+                {"id": "points", "fields": {}, "minzoom": ZOOM_POINTS[0], "maxzoom": ZOOM_POINTS[1]},
+                {"id": "batiments", "fields": {}, "minzoom": ZOOM_VECTEUR[0], "maxzoom": ZOOM_VECTEUR[1]},
+            ]
         w.finalize(
             {
                 "tile_type": TileType.MVT if genre == "vecteur" else TileType.PNG,
