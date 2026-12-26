@@ -1,6 +1,6 @@
 # Cadastre solaire
 
-Un cadastre solaire libre et gratuit, pour n'importe quel territoire de France métropolitaine couvert par le LiDAR HD de l'IGN.
+Un cadastre solaire gratuit, au code ouvert et sans usage commercial, pour n'importe quel territoire de France métropolitaine couvert par le LiDAR HD de l'IGN.
 On cherche son adresse, on clique sur son toit, et on voit combien de panneaux il peut porter, ce qu'ils produiraient et ce qu'ils rapporteraient.
 
 - **`site/`** : une page statique. Ni serveur d'application, ni base de données, ni clé d'API, ni étape de construction.
@@ -98,7 +98,17 @@ cd outil && pytest            # modèle physique, segmentation, calepinage, tuil
 cd site && node --test        # simulation
 ```
 
-## Sources et licences
+## Licence
+
+© 2026 loorisr. Le code et les données calculées sont sous licence [Creative Commons Attribution – Pas d'utilisation commerciale – Partage dans les mêmes conditions 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/deed.fr) (CC BY-NC-SA 4.0). Texte complet : [`LICENSE`](LICENSE).
+
+- **Vous pouvez** utiliser, copier, modifier et republier ce projet, en citant sa source et en signalant vos modifications.
+- **Pas d'usage commercial.**
+- **Une version modifiée que vous diffusez** doit l'être sous cette même licence. Merci d'en publier aussi le code source.
+
+Les bibliothèques de `site/vendor/` et les données d'origine ci-dessous gardent leur propre licence.
+
+## Sources des données
 
 | Donnée | Producteur | Licence |
 |---|---|---|
