@@ -48,13 +48,19 @@ cadastre-solaire tout territoires/savoie.toml
 
 La commande enchaîne `telecharger`, `calculer` et `publier`, qui existent aussi séparément. Tout est mis en cache dans `outil/cache/` : une étape interrompue reprend où elle en était.
 
-Mesuré sur Grand Lac (28 communes, 348 km², 35 135 toits) avec 4 cœurs :
+Mesuré avec 4 cœurs :
 
-| Étape | Durée | Volume |
+| | Grand Lac | Savoie |
 |---|---|---|
-| `telecharger` | 4 min 30 | 3 Go de cache |
-| `calculer` | 2 min | – |
-| `publier` | 1 min | 28 Mo dans `site/data/` |
+| Communes | 28 | 273 |
+| Bâtiments analysés | 35 135 | 248 532 |
+| `telecharger` | 4 min 30 | environ 1 h 15 (*) |
+| `calculer` | 2 min | 30 min, dont une partie à attendre le téléchargement |
+| `publier` | 1 min | 13 min |
+| Cache | 3 Go | 42 Go |
+| `site/data/` | 28 Mo | 171 Mo |
+
+(*) Avec deux téléchargements en parallèle : le service de l'IGN met 5 à 7 secondes par dalle de 1 km², et c'est lui qui fixe la durée. Prévoyez environ 2 h avec la seule commande `telecharger`.
 
 ## Mettre en ligne
 
@@ -71,7 +77,7 @@ Tant que Pages n'est pas activé, le workflow se limite aux tests. Après l'acti
 1. **Relief et obstacles.** Le MNS LiDAR HD (un point tous les 50 cm) donne la forme des toits, des arbres et des cheminées. Pour chaque point de toit, on cherche l'horizon dans 60 directions : obstacles jusqu'à 120 m, puis montagnes jusqu'à 40 km avec courbure terrestre. Au-delà de la frontière, où le modèle de l'IGN s'arrête, le relief vient de Copernicus.
 2. **Rayonnement.** Dix ans de mesures satellite horaires (SARAH-3) sont résumés en une année type. Un point climatique est relevé par maille habitée de 15 km, au centre de sa population, et chaque commune mélange les points voisins. Le rayonnement direct est ajouté quand le soleil dépasse l'horizon du point, le diffus selon la part de ciel visible (modèle de Hay-Davies).
 3. **Pans de toit.** Ajustement de plans locaux, croissance de régions, fusion des voisins coplanaires. L'emprise BD TOPO suit les murs, donc chaque pan peut déborder de 2,5 m s'il reste dans son plan.
-4. **Calepinage.** Sur chaque pan, on cherche la grille qui pose le plus de panneaux, à 50 cm environ des bords et obstacles, là où l'ensoleillement atteint 70 % du meilleur plan possible (« approprié ») ; « très approprié » commence à 80 %. Un toit plat reçoit des rangées inclinées à 10°.
+4. **Calepinage.** Sur chaque pan, on cherche la grille qui pose le plus de panneaux, à 50 cm environ des bords et obstacles, là où l'ensoleillement atteint 70 % du meilleur plan possible (« approprié ») ; « très approprié » commence à 80 %. Ce meilleur plan est une moyenne du territoire, pondérée par la population : une couleur veut dire la même chose partout, mais un même toit peut changer de classe si on agrandit le territoire. Un toit plat reçoit des rangées inclinées à 10°.
 5. **Simulation.** Dans le navigateur : production et consommation heure par heure sur 36 journées types, autoconsommation, budget sur 25 ans, chauffe-eau solaire (méthode f-chart).
 
 Un bâtiment sans résultat reste cliquable : trop récent pour le relevé laser, ou toit non reconnu. Le site l'explique et propose de décrire le pan à la main (surface, pente, orientation), alors sans ombrage.

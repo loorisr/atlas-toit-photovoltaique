@@ -189,7 +189,8 @@ function creerCarte() {
           },
         },
         { id: "plan", type: "raster", source: "plan", layout: { visibility: "none" }, paint: { "raster-saturation": -0.7 } },
-        { id: "hors", type: "fill", source: "hors", paint: { "fill-color": "#0f0c18", "fill-opacity": 0.5 } },
+        // Très sombre de loin : hors de France, l'IGN renvoie des images blanches là où il n'a pas de photo
+        { id: "hors", type: "fill", source: "hors", paint: { "fill-color": "#0f0c18", "fill-opacity": ["interpolate", ["linear"], ["zoom"], 11, 0.82, 15, 0.5] } },
         { id: "limite", type: "line", source: "hors", paint: { "line-color": "#ffffff", "line-opacity": 0.7, "line-width": 1.5 } },
         {
           id: "points", type: "circle", source: "batiments", "source-layer": "points", maxzoom: 13,
@@ -217,6 +218,11 @@ function creerCarte() {
         { id: "cadres", type: "line", source: "panneaux", paint: { "line-color": "#c9d6ea", "line-width": ["interpolate", ["linear"], ["zoom"], 17, 0.4, 20, 1.5] } },
       ],
     },
+  });
+  if (petitEcran.matches) carte.once("movestart", () => { // laisse la place à la légende ; le bouton « i » la rouvre
+    const mention = $(".maplibregl-ctrl-attrib");
+    mention?.classList.remove("maplibregl-compact-show");
+    mention?.removeAttribute("open");
   });
   window.carteSolaire = carte; // accès depuis la console et les tests
   carte.addControl(new maplibre.NavigationControl({ showCompass: false }), "top-right");
