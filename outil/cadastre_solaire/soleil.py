@@ -55,7 +55,8 @@ class Climat:
     profil_diffus: np.ndarray
 
 
-def climat_type(series: dict[str, np.ndarray], lat: float, lon: float) -> Climat:
+def tables_horaires(series: dict[str, np.ndarray], lat: float, lon: float) -> dict[str, np.ndarray]:
+    """Moyennes par mois et par heure UTC, à partir des séries d'un point climatique (W/m²)."""
     t, g, b, d = series["t"], series["g"], series["b"], series["d"]
     fin = t.astype("datetime64[h]")
     debut = fin - np.timedelta64(1, "h")  # les cumuls sont horodatés en fin d'heure
@@ -100,29 +101,38 @@ def climat_type(series: dict[str, np.ndarray], lat: float, lon: float) -> Climat
 
     cles = ((mois, 12), (heure, 24))
     cles_profil = ((mois, 12), (type_jour[numero], 3), (heure, 24))
-    direct_mh = moyenne(direct, *cles)
+    return {
+        "direct_h": moyenne(direct * sin_moyen, *cles),  # ramené à l'horizontale
+        "diffus": moyenne(isotrope, *cles),
+        "global_h": moyenne(np.nan_to_num(g), *cles),
+        "profil_direct": moyenne(direct, *cles_profil),
+        "profil_diffus": moyenne(isotrope, *cles_profil),
+    }
 
+
+def climat_type(points: list[dict[str, np.ndarray]], poids: np.ndarray, lat: float, lon: float) -> Climat:
+    """Climat type d'un lieu, par moyenne pondérée des tables horaires des points climatiques voisins."""
+    t = {cle: np.average([p[cle] for p in points], axis=0, weights=poids) for cle in points[0]}
     # Trois jours par mois, toutes les 20 minutes
     pas = 3
     jj = np.array([5, 15, 25])
     m_, j_, h_, s_ = (a.ravel() for a in np.meshgrid(np.arange(12), jj, np.arange(24), np.arange(pas), indexing="ij"))
     az, sin_h = position(PREMIER_JOUR[m_] + j_, h_ + (s_ + 0.5) / pas, lat, lon)
-    leve = (sin_h > 0.01) & (direct_mh[m_, h_] > 0)
+    leve = (sin_h > 0.01) & (t["direct_h"][m_, h_] > 0)
     # L'énergie de l'heure est répartie sur les seules positions où le soleil est levé
     cle = m_ * 24 + h_
     poids_sin = np.bincount(cle[leve], sin_h[leve], 288)
-    ref = moyenne(direct * sin_moyen, *cles).ravel()  # énergie horizontale à conserver
-    energie = np.where(leve, ref[cle] / np.maximum(poids_sin[cle], 1e-9), 0) * JOURS_MOIS[m_]
+    energie = np.where(leve, t["direct_h"].ravel()[cle] / np.maximum(poids_sin[cle], 1e-9), 0) * JOURS_MOIS[m_]
     garde = energie > 0
     return Climat(
         mois=m_[garde].astype(np.int64),
         azimut=az[garde],
         sin_h=sin_h[garde],
         direct=energie[garde],
-        diffus=moyenne(isotrope, *cles).sum(1) * JOURS_MOIS,
-        global_h=moyenne(np.nan_to_num(g), *cles).sum(1) * JOURS_MOIS,
-        profil_direct=moyenne(direct, *cles_profil),
-        profil_diffus=moyenne(isotrope, *cles_profil),
+        diffus=t["diffus"].sum(1) * JOURS_MOIS,
+        global_h=t["global_h"].sum(1) * JOURS_MOIS,
+        profil_direct=t["profil_direct"],
+        profil_diffus=t["profil_diffus"],
     )
 
 

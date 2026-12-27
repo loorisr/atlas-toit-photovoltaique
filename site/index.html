@@ -54,6 +54,7 @@
         <div id="ensemble"></div>
         <h2 class="petit">Production possible par commune <span class="unite">GWh par an</span></h2>
         <ol id="communes"></ol>
+        <button type="button" class="lien" id="plus" hidden></button>
         <p class="alerte"><strong>Attention au démarchage.</strong> Ce site ne recommande aucun installateur et
           n’enregistre rien : ni compte, ni cookie, ni adresse.</p>
       </section>
@@ -162,7 +163,7 @@
     <h2 id="methode-titre">Méthode, sources et limites</h2>
     <p>Tout est calculé à l’avance à partir de données publiques, puis publié sous forme de fichiers. La simulation tourne dans votre navigateur.</p>
     <h3>Ensoleillement</h3>
-    <p>Le relevé laser LiDAR HD de l’IGN décrit chaque toit, arbre et cheminée avec un point d’altitude tous les 50 cm. Pour chaque point de toit, l’outil cherche ce qui masque le ciel dans 60 directions : les obstacles proches, puis les montagnes jusqu’à 40 km. Il cumule ensuite le rayonnement mesuré par satellite <span data-annees></span>, au fil de la course du soleil.</p>
+    <p>Le relevé laser LiDAR HD de l’IGN décrit chaque toit, arbre et cheminée avec un point d’altitude tous les 50 cm. Pour chaque point de toit, l’outil cherche ce qui masque le ciel dans 60 directions : les obstacles proches, puis les montagnes jusqu’à 40 km. Il cumule ensuite le rayonnement mesuré par satellite <span data-annees></span>, au fil de la course du soleil. Ce rayonnement est relevé tous les 15 km environ, puis lissé entre communes.</p>
     <h3>Panneaux</h3>
     <p>Les pans de toit sont reconnus automatiquement. L’outil y pose des panneaux de <span data-panneau></span> en restant à 50 cm environ des bords et des obstacles, sur les seules surfaces appropriées. La production compte <span data-pertes></span> de pertes (température, onduleur, câbles, salissures).</p>
     <h3>Autoconsommation</h3>
@@ -173,13 +174,16 @@
     <ul>
       <li>Le relevé laser date de quelques années : une construction, une extension ou un arbre coupé depuis n’apparaissent pas.</li>
       <li>Les arbres sont considérés opaques toute l’année.</li>
+      <li>En altitude, la neige posée sur les panneaux n’est pas comptée, et le satellite peut la confondre avec des nuages : l’hiver y est moins fiable.</li>
       <li>L’état de la charpente, l’amiante, la neige et les règles d’urbanisme ne sont pas pris en compte.</li>
       <li>Ces résultats donnent un ordre de grandeur. Ils ne remplacent pas l’étude d’un professionnel.</li>
     </ul>
     <h3>Sources</h3>
     <ul>
       <li>LiDAR HD, BD TOPO®, RGE ALTI®, BD ORTHO® et Plan IGN : IGN, Licence Ouverte 2.0.</li>
-      <li>Rayonnement : EUMETSAT CM SAF, SARAH-3. Température : ERA5, Copernicus. Fournis par Open-Meteo, CC BY 4.0.</li>
+      <li>Rayonnement : EUMETSAT CM SAF, SARAH-3. Fourni par Open-Meteo, CC BY 4.0.</li>
+      <li>Température : MERRA-2, NASA POWER.</li>
+      <li>Relief hors de France : Copernicus DEM GLO-30, © DLR e.V. 2010-2014 et © Airbus Defence and Space GmbH 2014-2018, fourni par l’Union européenne et l’ESA dans le cadre de COPERNICUS.</li>
       <li>Adresses : Base Adresse Nationale, service de géocodage de l’IGN. Votre recherche lui est transmise.</li>
       <li>Communes : geo.api.gouv.fr.</li>
     </ul>

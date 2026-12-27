@@ -1,4 +1,4 @@
-"""Publication : deux archives PMTiles et un fichier JSON, lisibles depuis n'importe quel hébergement statique."""
+"""Publication : archives PMTiles et fichier JSON, lisibles depuis n'importe quel hébergement statique."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ import mapbox_vector_tile
 import numpy as np
 import shapely
 from PIL import Image
-from pmtiles.tile import Compression, TileType, zxy_to_tileid
+from pmtiles.tile import Compression, TileType, tileid_to_zxy, zxy_to_tileid
 from pmtiles.writer import Writer
 from pyproj import Transformer
 
@@ -23,6 +23,7 @@ ZOOM_RACINE = 14  # unité de travail (environ 1,7 km)
 ZOOM_RASTER = 17  # en tuiles de 512 px : 0,42 m par pixel à 46° nord
 ZOOM_VECTEUR = (13, 16)
 ZOOM_POINTS = (7, 12)  # vue d'ensemble : un point par toit
+TAILLE_ARCHIVE = 45_000_000  # octets : GitHub refuse les fichiers de plus de 100 Mo et avertit dès 50
 COTE = 512
 MONDE = 20037508.342789244
 L93_VERS_WEB = Transformer.from_crs(2154, 3857, always_xy=True)
@@ -58,12 +59,13 @@ def table_couleurs(optimum: float) -> tuple[np.ndarray, list[float]]:
     return table, [round(float(b)) for b in bornes]
 
 
-def _png(indices: np.ndarray) -> bytes:
-    im = Image.frombytes("P", indices.shape[::-1], indices.tobytes())
-    palette = [0, 0, 0] + [int(c[k : k + 2], 16) for c in COULEURS for k in (1, 3, 5)]
-    im.putpalette(palette)
+PALETTE = np.array([(0, 0, 0, 0)] + [(*bytes.fromhex(c[1:]), 255) for c in COULEURS], "u1")
+
+
+def _image(indices: np.ndarray) -> bytes:
+    """WebP sans perte : un quart de moins que le PNG à palette."""
     tampon = io.BytesIO()
-    im.save(tampon, "PNG", bits=4, transparency=0, optimize=True)
+    Image.fromarray(PALETTE[indices]).save(tampon, "WEBP", lossless=True, quality=80, method=4)
     return tampon.getvalue()
 
 
@@ -125,7 +127,7 @@ def raster_racine(resultats: Path, x: int, y: int, table: np.ndarray) -> list[tu
                 bloc = valeurs[a * COTE : (a + 1) * COTE, b * COTE : (b + 1) * COTE]
                 if bloc.any():
                     tx, ty = (x << (z - ZOOM_RACINE)) + b, (y << (z - ZOOM_RACINE)) + a
-                    sortie.append((zxy_to_tileid(z, tx, ty), _png(table[bloc])))
+                    sortie.append((zxy_to_tileid(z, tx, ty), _image(table[bloc])))
         if z > ZOOM_RACINE:
             valeurs = _reduire(valeurs)
     return sortie
@@ -175,7 +177,7 @@ def vecteurs_racine(resultats: Path, x: int, y: int, optimum: float, seuils: tup
                     classe = -1 if b["motif"] else 2 if part >= seuils[1] else 1 if part >= seuils[0] else 0
                     a = {"c": classe, "n": b["panneaux"]}
                     if detail:
-                        a |= {"motif": b["motif"], "u": b["usage"] or "", "s": b["surface"],
+                        a |= {"motif": b["motif"], "u": b["usage"] or "", "s": b["surface"], "co": b["commune"],
                               "rnb": b["rnb"] or "",
                               "cl": json.dumps(b["classes"], separators=(",", ":")),
                               "pans": json.dumps(b["pans"], separators=(",", ":"))}
@@ -226,6 +228,35 @@ def points(resultats: Path, optimum: float, seuils: tuple[float, float]) -> list
 # --- Archives ----------------------------------------------------------------
 
 
+def ecrire_archives(dossier: Path, nom: str, tuiles: list[tuple[int, bytes]], genre: str, zooms: tuple[int, int],
+                    racine: int, bornes: tuple[float, float, float, float], attribution: str) -> list[int]:
+    """Répartit les tuiles en archives `nom-0.pmtiles`, `nom-1.pmtiles`… de taille limitée.
+
+    Une tuile racine et toutes ses descendantes restent ensemble. Le site retrouve l'archive d'une tuile
+    grâce à la liste renvoyée : l'identifiant de la première tuile racine de chaque archive.
+    """
+    groupes: dict[int, list] = {}
+    for tid, donnees in tuiles:
+        z, x, y = tileid_to_zxy(tid)
+        d = z - racine
+        # La vue d'ensemble, au-dessus des racines, va dans la première archive
+        groupes.setdefault(zxy_to_tileid(racine, x >> d, y >> d) if d >= 0 else 0, []).append((tid, donnees))
+    debuts, lots, taille = [0], [[]], 0
+    for cle in sorted(groupes):  # l'ordre des identifiants suit une courbe de Hilbert : chaque archive est groupée
+        poids = sum(len(donnees) for _, donnees in groupes[cle])
+        if lots[-1] and taille + poids > TAILLE_ARCHIVE:
+            debuts.append(cle)
+            lots.append([])
+            taille = 0
+        lots[-1] += groupes[cle]
+        taille += poids
+    for perime in dossier.glob(f"{nom}*.pmtiles"):
+        perime.unlink()
+    for k, lot in enumerate(lots):
+        ecrire_pmtiles(dossier / f"{nom}-{k}.pmtiles", lot, genre, zooms, bornes, attribution)
+    return debuts
+
+
 def ecrire_pmtiles(chemin: Path, tuiles: list[tuple[int, bytes]], genre: str, zooms: tuple[int, int],
                    bornes: tuple[float, float, float, float], attribution: str) -> None:
     """`bornes` en degrés (ouest, sud, est, nord)."""
@@ -243,7 +274,7 @@ def ecrire_pmtiles(chemin: Path, tuiles: list[tuple[int, bytes]], genre: str, zo
             ]
         w.finalize(
             {
-                "tile_type": TileType.MVT if genre == "vecteur" else TileType.PNG,
+                "tile_type": TileType.MVT if genre == "vecteur" else TileType.WEBP,
                 "tile_compression": Compression.GZIP if genre == "vecteur" else Compression.NONE,
                 "min_zoom": zooms[0], "max_zoom": zooms[1],
                 "min_lon_e7": ouest, "min_lat_e7": sud, "max_lon_e7": est, "max_lat_e7": nord,

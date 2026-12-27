@@ -15,6 +15,8 @@ class Parametres:
     annee_debut: int = 2014
     annee_fin: int = 2023
     albedo: float = 0.2
+    maille_climat_m: int = 15_000  # un point climatique par maille habitée
+    lissage_climat_m: int = 8_000  # chaque commune mélange les points voisins (écart type d'une gaussienne)
 
     # Ombrage
     marge_m: int = 120  # portée des obstacles proches lus dans le MNS à 50 cm
@@ -46,6 +48,7 @@ class Parametres:
 class Territoire:
     nom: str
     slug: str
+    departement: str | None = None
     epci: str | None = None
     communes: list[str] = field(default_factory=list)
     parametres: Parametres = field(default_factory=Parametres)
@@ -59,6 +62,6 @@ def lire_territoire(chemin: Path) -> Territoire:
     if inconnus:
         raise SystemExit(f"Paramètres inconnus dans {chemin} : {', '.join(sorted(inconnus))}")
     territoire = Territoire(**brut, parametres=Parametres(**surcharge))
-    if not territoire.epci and not territoire.communes:
-        raise SystemExit(f"{chemin} : indiquez `epci` ou `communes`.")
+    if sum(map(bool, (territoire.departement, territoire.epci, territoire.communes))) != 1:
+        raise SystemExit(f"{chemin} : indiquez `departement`, `epci` ou `communes` (un seul des trois).")
     return territoire

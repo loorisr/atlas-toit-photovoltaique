@@ -45,8 +45,9 @@ def dalle(monkeypatch, climat, tmp_path):  # noqa: F811
     monkeypatch.setattr(sources, "dalle_mns", lambda *a: z)
     monkeypatch.setattr(sources, "dalle_sol", lambda *a: np.full((n // 4, n // 4), 300.0, "f4"))
     ctx = calcul.Contexte(
-        cache=tmp_path, p=p, climat=climat, convergence=calcul.convergence_meridiens(LON, LAT),
-        communes=[("73008", shapely.box(x0 - 5000, y0 - 5000, x0 + 5000, y0 + 5000))],
+        cache=tmp_path, p=p,
+        communes=[calcul.Commune("73065", shapely.box(x0 - 9000, y0 - 5000, x0 - 5000, y0 + 5000), LAT, LON, climat),
+                  calcul.Commune("73008", shapely.box(x0 - 5000, y0 - 5000, x0 + 5000, y0 + 5000), LAT, LON, climat)],
         relief=(np.full((400, 400), 300.0, "f4"), x0 - 5000.0, y0 + 5000.0, 25.0),
     )
     return ctx, calcul.traiter_dalle(ctx, KX, KY)
@@ -56,6 +57,7 @@ def test_maison(dalle):
     ctx, (bats, raster) = dalle
     assert [b["id"] for b in bats] == ["42", "43"]
     maison, recent = bats
+    assert maison["commune"] == "73008"
     assert recent["motif"] == "recent" and recent["pans"] == []
     assert maison["motif"] == "" and len(maison["pans"]) == 2
     sud, nord = maison["pans"]  # triés du plus au moins ensoleillé
@@ -104,6 +106,33 @@ def test_vue_d_ensemble(dalle, tmp_path):
     assert len(t) == 6  # un seul toit, donc une tuile par zoom
     points = mapbox_vector_tile.decode(gzip.decompress(t[-1][1]))["points"]["features"]
     assert len(points) == 1 and points[0]["properties"]["c"] in (0, 1, 2)
+
+
+def test_dalle_sans_releve(dalle, monkeypatch):
+    ctx, _ = dalle
+    n = (1000 + 2 * MARGE) * 2
+    monkeypatch.setattr(sources, "dalle_mns", lambda *a: np.full((n, n), sources.ABSENT, "f4"))
+    bats, raster = calcul.traiter_dalle(ctx, KX, KY)
+    assert [b["motif"] for b in bats] == ["absent", "absent"] and not len(raster["v"])
+
+
+def test_archives_decoupees(tmp_path, monkeypatch):
+    """Chaque tuile se retrouve dans l'archive que le site ira lire."""
+    monkeypatch.setattr(tuiles, "TAILLE_ARCHIVE", 1000)
+    attendues = {(7, 66, 45): b"vue"} | {
+        (z, (x << z - 13) + z - 13, y << z - 13): f"{z}/{x}/{y}".encode() * 20
+        for x in range(4230, 4236) for y in range(2900, 2904) for z in (13, 14, 16)}
+    (tmp_path / "essai-9.pmtiles").write_bytes(b"ancien calcul")
+    liste = [(tuiles.zxy_to_tileid(*zxy), v) for zxy, v in attendues.items()]
+    debuts = tuiles.ecrire_archives(tmp_path, "essai", liste, "vecteur", (7, 16), 13, (5.8, 45.6, 6.0, 45.8), "test")
+    assert debuts[0] == 0 and debuts == sorted(debuts) and len(debuts) > 5
+    assert {f.name for f in tmp_path.glob("*.pmtiles")} == {f"essai-{k}.pmtiles" for k in range(len(debuts))}
+    for (z, x, y), valeur in attendues.items():
+        d = z - 13
+        racine = tuiles.zxy_to_tileid(13, x >> d, y >> d) if d >= 0 else 0
+        k = int(np.searchsorted(debuts, racine, "right")) - 1
+        with open(tmp_path / f"essai-{k}.pmtiles", "rb") as f:
+            assert Reader(MmapSource(f)).get(z, x, y) == valeur
 
 
 def test_altitudes_en_cache(tmp_path):

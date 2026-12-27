@@ -64,8 +64,17 @@ function afficherTerritoire() {
   $("#ensemble").innerHTML = barreDeClasses(parts, (v) => `${nombre((100 * v) / somme(parts))} %`);
 
   const tri = [...c].sort((x, y) => y.mwh - x.mwh);
-  $("#communes").innerHTML = tri.map((v, i) => `<li><button type="button" data-commune="${i}" style="--part:${(100 * v.mwh) / tri[0].mwh}%"
-    title="${nombre(v.batiments)} bâtiments, ${nombre(v.kwc / 1000, 1)} MWc installables"><span>${v.nom}</span><span>${nombre(v.mwh / 1000, 1)}</span><i></i></button></li>`).join("");
+  const lister = (nombreVisible) => {
+    $("#communes").innerHTML = tri.slice(0, nombreVisible).map((v, i) => `<li><button type="button" data-commune="${i}" style="--part:${(100 * v.mwh) / tri[0].mwh}%"
+      title="${nombre(v.batiments)} bâtiments, ${nombre(v.kwc / 1000, 1)} MWc installables"><span>${v.nom}</span><span>${nombre(v.mwh / 1000, 1)}</span><i></i></button></li>`).join("");
+    $("#plus").hidden = nombreVisible >= tri.length;
+  };
+  lister(tri.length > 15 ? 10 : tri.length);
+  $("#plus").textContent = `Voir les ${tri.length} communes`;
+  $("#plus").addEventListener("click", () => {
+    lister(tri.length);
+    $("#communes li:nth-child(11) button").focus();
+  });
   $("#communes").addEventListener("click", (ev) => {
     const bouton = ev.target.closest("button");
     if (!bouton) return;
@@ -80,8 +89,8 @@ function afficherTerritoire() {
   $("#degrade").style.background = `linear-gradient(90deg, ${teintes.join(",")})`;
   $("#echelle").title = `De ${nombre(bornes[0])} à ${nombre(bornes.at(-1))} kWh/m² par an`;
 
-  const { panneau, climat, ratio_performance: pr } = territoire;
-  $("[data-annees]").textContent = `de ${climat.annees[0]} à ${climat.annees[1]}`;
+  const { panneau, annees, ratio_performance: pr } = territoire;
+  $("[data-annees]").textContent = `de ${annees[0]} à ${annees[1]}`;
   $("[data-panneau]").textContent = `${panneau.wc} Wc (${nombre(panneau.long, 2)} × ${nombre(panneau.large, 2)} m)`;
   $("[data-pertes]").textContent = `${nombre((1 - pr) * 100)} %`;
   $("[data-eco]").textContent = `Hypothèses de ${eco.date}, sur ${eco.duree_annees} ans. Électricité achetée : ${nombre(eco.prix_kwh * 100, 1)} c€/kWh `
@@ -112,9 +121,28 @@ function wmts(couche, format) {
     + `&LAYER=${couche}&FORMAT=${format}&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}`;
 }
 
+/** Source de carte répartie en plusieurs archives, pour que chacune reste assez petite pour l'hébergeur. */
+function brancherArchives() {
+  const ouvertes = new Map();
+  maplibre.addProtocol("mosaique", async ({ url }, annulation) => {
+    const [, nom, ...zxy] = url.match(/^mosaique:\/\/(\w+)\/(\d+)\/(\d+)\/(\d+)$/);
+    const [z, x, y] = zxy.map(Number);
+    const { racine, debuts } = territoire.archives[nom];
+    // `debuts` donne la première tuile racine de chaque archive ; la vue d'ensemble est dans la première
+    const id = z >= racine ? pmtiles.zxyToTileId(racine, x >> (z - racine), y >> (z - racine)) : 0;
+    const cle = `${nom}-${debuts.findLastIndex((d) => d <= id)}`;
+    if (!ouvertes.has(cle)) ouvertes.set(cle, new pmtiles.PMTiles(new URL(`data/${cle}.pmtiles`, location.href).href));
+    const tuile = await ouvertes.get(cle).getZxy(z, x, y, annulation.signal);
+    return { data: tuile ? new Uint8Array(tuile.data) : nom === "batiments" ? new Uint8Array() : null };
+  });
+}
+
 function creerCarte() {
-  maplibre.addProtocol("pmtiles", new pmtiles.Protocol().tile);
-  const donnees = (nom) => `pmtiles://${new URL(`data/${nom}.pmtiles`, location.href).href}`;
+  brancherArchives();
+  const donnees = (nom) => {
+    const [minzoom, maxzoom] = territoire.archives[nom].zooms;
+    return { tiles: [`mosaique://${nom}/{z}/{x}/{y}`], minzoom, maxzoom, bounds: territoire.bornes };
+  };
   const vide = { type: "FeatureCollection", features: [] };
   const [o, s, e, n] = territoire.bornes;
   const polygones = territoire.contour.type === "Polygon" ? [territoire.contour.coordinates] : territoire.contour.coordinates;
@@ -126,7 +154,7 @@ function creerCarte() {
   carte = new maplibre.Map({
     container: "carte",
     hash: "carte",
-    maxBounds: [[o - 0.6, s - 0.4], [e + 0.6, n + 0.4]],
+    maxBounds: [[o - 1.5, s - 1], [e + 1.5, n + 1]],
     maxZoom: 21,
     pitchWithRotate: false,
     canvasContextAttributes: { preserveDrawingBuffer: true, antialias: true },
@@ -142,8 +170,8 @@ function creerCarte() {
       sources: {
         photo: { type: "raster", tiles: [wmts("HR.ORTHOIMAGERY.ORTHOPHOTOS", "image/jpeg")], tileSize: 256, maxzoom: 19, attribution: source },
         plan: { type: "raster", tiles: [wmts("GEOGRAPHICALGRIDSYSTEMS.PLANIGNV2", "image/png")], tileSize: 256, maxzoom: 19, attribution: source },
-        potentiel: { type: "raster", url: donnees("potentiel"), tileSize: 512 },
-        batiments: { type: "vector", url: donnees("batiments") },
+        potentiel: { type: "raster", ...donnees("potentiel"), tileSize: 512 },
+        batiments: { type: "vector", ...donnees("batiments") },
         panneaux: { type: "geojson", data: vide },
         hors: {
           type: "geojson",
@@ -279,6 +307,7 @@ function brancherRecherche() {
   const champ = $("#adresse");
   const liste = $("#propositions");
   const codes = new Set(territoire.communes.map((c) => c.code));
+  const departements = new Set([...codes].map((c) => c.slice(0, c.startsWith("97") ? 3 : 2)));
   let resultats = [];
   let actif = -1;
   let attente;
@@ -295,7 +324,9 @@ function brancherRecherche() {
     const texte = champ.value.trim();
     const moi = ++numero;
     if (texte.length < 3) { resultats = []; fermer(); return; }
-    const p = new URLSearchParams({ q: texte, limit: 15, autocomplete: 1, index: "address", lat: territoire.latitude, lon: territoire.longitude });
+    const { lat, lng } = carte.getCenter();
+    const p = new URLSearchParams({ q: texte, limit: 20, autocomplete: 1, index: "address", lat, lon: lng });
+    if (departements.size === 1) p.set("depcode", [...departements][0]);
     const r = await lire(`${GEOCODAGE}/search?${p}`);
     if (moi !== numero) return;
     resultats = r.features.filter((f) => codes.has(f.properties.citycode)).slice(0, 6);
@@ -310,7 +341,7 @@ function brancherRecherche() {
     liste.hidden = !resultats.length;
     champ.setAttribute("aria-expanded", String(resultats.length > 0));
     surligner(-1);
-    annoncer(resultats.length ? "" : `Aucune adresse trouvée sur le territoire ${territoire.nom}.`);
+    annoncer(resultats.length ? "" : `Aucune adresse trouvée dans ce territoire (${territoire.nom}).`);
   }
   const chercherSansEchec = () => chercher().catch(() => {
     annoncer("La recherche d’adresse ne répond pas. Vous pouvez naviguer directement sur la carte.");
@@ -373,6 +404,7 @@ function marquer(id, choisi) {
 }
 
 const PAS_DE_RESULTAT = {
+  absent: "Le relevé laser ne couvre pas encore ce bâtiment.",
   recent: "Ce bâtiment est plus récent que le relevé laser : son toit n’a pas pu être mesuré.",
   illisible: "Le relevé laser ne permet pas de reconnaître la forme de ce toit, souvent parce qu’il est petit ou caché par des arbres.",
 };
@@ -382,6 +414,8 @@ function choisir(f, nombreVoulu) {
   const p = f.properties;
   const lieu = milieu(f);
   toit = { id: f.id, lieu, surface: p.s, classes: JSON.parse(p.cl), usage: p.u, motif: p.motif, coutSaisi: null };
+  toit.commune = territoire.communes.find((c) => c.code === p.co);
+  toit.zone = { ...territoire, ...territoire.zones[toit.commune.zone] }; // soleil et climat du secteur
   marquer(f.id, true);
 
   $("#titre").textContent = "Votre toit";
@@ -421,7 +455,7 @@ function choisir(f, nombreVoulu) {
 }
 
 function resumer(classe, texte) {
-  $("#sous-titre").innerHTML = `<i class="${classe}"></i>${texte}, ${nombre(toit.surface)} m² ${toit.motif ? "au sol" : "de toit"}`;
+  $("#sous-titre").innerHTML = `<i class="${classe}"></i>${texte}, ${nombre(toit.surface)} m² ${toit.motif ? "au sol" : "de toit"}, ${toit.commune.nom}`;
 }
 
 function ouvrirOnglet(id) {
@@ -449,7 +483,7 @@ function simulerManuel(nombreVoulu) {
     surface: Math.min(Math.max(Number($("#m-surface").value) || 0, 0), 5000),
     azimut: Number($("#m-azimut").value),
     pente: Number($("#m-pente").value),
-  }, territoire);
+  }, toit.zone);
   equiper([pan], nombreVoulu);
 }
 
@@ -457,7 +491,7 @@ function simulerManuel(nombreVoulu) {
 function equiper(pans, nombreVoulu) {
   toit.pans = pans;
   toit.max = somme(pans.map((pan) => pan.n));
-  toit.productions = pans.map((pan) => (pan.n ? productionPan(pan, territoire) : null));
+  toit.productions = pans.map((pan) => (pan.n ? productionPan(pan, toit.zone) : null));
   $("#resultat").classList.toggle("inapte", toit.max === 0);
   if (toit.max) {
     $("#nombre").max = toit.max;
@@ -616,7 +650,7 @@ function thermique() {
   const pan = toit.pans.filter((p) => p.t !== 2 && p.s >= 6).sort((a, b) => somme(b.m) - somme(a.m))[0];
   const personnes = Math.min(Math.max(Math.round(Number($("#personnes").value)) || 1, 1), 12);
   if (!pan) { $("#thermique").textContent = "Aucun pan incliné ne convient ici ; sur un toit plat, un châssis incliné est possible."; return; }
-  const r = chauffeEau(pan, personnes, territoire.climat.temperature);
+  const r = chauffeEau(pan, personnes, toit.zone.climat.temperature);
   $("#thermique").textContent = `Avec ${nombre(r.surface)} m² de capteurs sur le pan orienté ${orientation(pan.a).toLowerCase()}, `
     + `le soleil couvrirait environ ${nombre(r.couverture * 100)} % des besoins d’eau chaude, soit ${nombre(arrondi(r.solaire, 10))} kWh par an.`;
 }

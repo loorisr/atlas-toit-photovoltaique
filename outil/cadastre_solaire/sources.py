@@ -4,12 +4,14 @@
 - bâtiments : BD TOPO® (IGN), service WFS de la Géoplateforme
 - MNS à 50 cm : LiDAR HD (IGN), service WMS de la Géoplateforme
 - MNT à 2 m et 25 m : RGE ALTI® / BD ALTI® (IGN), même service
+- relief hors de France, pour l'horizon : Copernicus DEM GLO-30, dépôt public sur AWS
 - rayonnement horaire : EUMETSAT SARAH-3, via l'API Open-Meteo
-- température : réanalyse ERA5, via l'API Open-Meteo
+- température : réanalyse MERRA-2, via l'API NASA POWER
 """
 
 from __future__ import annotations
 
+import io
 import json
 import threading
 import time
@@ -18,12 +20,15 @@ from pathlib import Path
 
 import numpy as np
 import requests
+from PIL import Image
+from pyproj import Transformer
 
 WMS = "https://data.geopf.fr/wms-r/wms"
 WFS = "https://data.geopf.fr/wfs/ows"
 GEO = "https://geo.api.gouv.fr"
+COPERNICUS = "https://copernicus-dem-30m.s3.amazonaws.com"
 CLIMAT = "https://satellite-api.open-meteo.com/v1/archive"
-METEO = "https://archive-api.open-meteo.com/v1/archive"
+METEO = "https://power.larc.nasa.gov/api/temporal/monthly/point"
 
 COUCHE_MNS = "IGNF_LIDAR-HD_MNS_ELEVATION.ELEVATIONGRIDCOVERAGE.LAMB93"
 COUCHE_MNT_FIN = "ELEVATION.ELEVATIONGRIDCOVERAGE.HIGHRES"
@@ -33,7 +38,8 @@ ABSENT = -9999.0
 _local = threading.local()
 
 
-def _get(url: str, params: dict, essais: int = 6, delai: int = 90) -> requests.Response:
+def _get(url: str, params: dict, essais: int = 8, delai: int = 90, facultatif: bool = False) -> requests.Response | None:
+    """Requête avec reprises. `facultatif` : renvoie None si la ressource n'existe pas."""
     if not hasattr(_local, "session"):
         _local.session = requests.Session()
     attente = 2.0
@@ -42,6 +48,8 @@ def _get(url: str, params: dict, essais: int = 6, delai: int = 90) -> requests.R
             r = _local.session.get(url, params=params, timeout=delai)
             if r.status_code == 200:
                 return r
+            if facultatif and r.status_code == 404:
+                return None
             erreur = f"HTTP {r.status_code} : {r.text[:200]}"
             if r.status_code not in (408, 429, 500, 502, 503, 504):
                 break
@@ -49,7 +57,7 @@ def _get(url: str, params: dict, essais: int = 6, delai: int = 90) -> requests.R
             erreur = str(e)
         if essai < essais - 1:
             time.sleep(attente)
-            attente = min(attente * 2, 30)
+            attente = min(attente * 2, 60)  # Open-Meteo compte ses quotas à la minute
     raise RuntimeError(f"Échec de {url} ({erreur})")
 
 
@@ -64,17 +72,23 @@ def _ecrire(chemin: Path, contenu: bytes) -> None:
 # --- Limites administratives -------------------------------------------------
 
 
-def communes(cache: Path, epci: str | None, codes: list[str]) -> list[dict]:
-    """Liste de communes (Feature GeoJSON, WGS84)."""
-    fichier = cache / f"communes-{epci or '-'.join(codes)}.json"
+def communes(cache: Path, departement: str | None, epci: str | None, codes: list[str]) -> list[dict]:
+    """Liste de communes (Feature GeoJSON, WGS84), avec la position de la mairie dans les propriétés."""
+    fichier = cache / f"territoire-{departement or epci or '-'.join(codes)}.json"
     if not fichier.exists():
-        champs = {"fields": "nom,code,population", "format": "geojson", "geometry": "contour"}
-        if epci:
-            resultat = _get(f"{GEO}/epcis/{epci}/communes", champs).json()["features"]
-        else:
-            resultat = [_get(f"{GEO}/communes/{c}", champs).json() for c in codes]
+        def lire(geometrie: str) -> list[dict]:
+            champs = {"fields": "nom,code,population", "format": "geojson", "geometry": geometrie}
+            if departement or epci:
+                groupe = f"departements/{departement}" if departement else f"epcis/{epci}"
+                return _get(f"{GEO}/{groupe}/communes", champs).json()["features"]
+            return [_get(f"{GEO}/communes/{c}", champs).json() for c in codes]
+
+        resultat = lire("contour")
         if not resultat:
-            raise RuntimeError(f"Aucune commune trouvée pour {epci or codes}")
+            raise RuntimeError(f"Aucune commune trouvée pour {departement or epci or codes}")
+        mairies = {o["properties"]["code"]: o["geometry"]["coordinates"] for o in lire("mairie")}
+        for o in resultat:
+            o["properties"]["mairie"] = mairies[o["properties"]["code"]]
         _ecrire(fichier, json.dumps(resultat).encode())
     return json.loads(fichier.read_bytes())
 
@@ -189,12 +203,31 @@ def dalle_sol(cache: Path, kx: int, ky: int, marge: int, lire: bool = True) -> n
     return _lire_altitudes(fichier) if lire else None
 
 
+def _copernicus(lon: np.ndarray, lat: np.ndarray) -> np.ndarray:
+    """Altitude Copernicus GLO-30 au plus proche voisin (0 en mer, où il n'y a pas de tuile)."""
+    z = np.zeros(lon.shape, "f4")
+    for la, lo in np.unique(np.stack([np.floor(lat), np.floor(lon)], 1).astype(int), axis=0).tolist():
+        nom = f"Copernicus_DSM_COG_10_{'NS'[la < 0]}{abs(la):02d}_00_{'EW'[lo < 0]}{abs(lo):03d}_00_DEM"
+        r = _get(f"{COPERNICUS}/{nom}/{nom}.tif", {}, facultatif=True)
+        if r is None:
+            continue
+        tuile = np.asarray(Image.open(io.BytesIO(r.content)))
+        ici = (np.floor(lat) == la) & (np.floor(lon) == lo)
+        i = np.minimum(((la + 1 - lat[ici]) * tuile.shape[0]).astype(int), tuile.shape[0] - 1)
+        j = np.minimum(((lon[ici] - lo) * tuile.shape[1]).astype(int), tuile.shape[1] - 1)
+        z[ici] = tuile[i, j]
+    return z
+
+
 def relief(cache: Path, emprise: tuple[float, float, float, float], portee: int) -> tuple[np.ndarray, float, float, float]:
-    """MNT à 25 m autour du territoire, pour l'horizon lointain. Renvoie (z, x_gauche, y_haut, pas)."""
+    """MNT à 25 m autour du territoire, pour l'horizon lointain. Renvoie (z, x_gauche, y_haut, pas).
+
+    Le modèle de l'IGN s'arrête un peu après la frontière : au-delà, Copernicus prend le relais.
+    """
     pas = 25.0
     x0, y0 = (np.floor((v - portee) / 1000) * 1000 for v in emprise[:2])
     x1, y1 = (np.ceil((v + portee) / 1000) * 1000 for v in emprise[2:])
-    fichier = cache / f"relief-{x0:.0f}_{y0:.0f}_{x1:.0f}_{y1:.0f}.npy"
+    fichier = cache / f"horizon-{x0:.0f}_{y0:.0f}_{x1:.0f}_{y1:.0f}.npy"
     if not fichier.exists():
         bloc = 100_000  # le WMS limite une image à 5010 pixels de côté
         lignes = []
@@ -203,9 +236,16 @@ def relief(cache: Path, emprise: tuple[float, float, float, float], portee: int)
             lignes.append(np.hstack([
                 _altitudes(COUCHE_MNT, xa, ya, min(xa + bloc, x1), yb, pas) for xa in np.arange(x0, x1, bloc)
             ]))
-        z = np.vstack(lignes)
-        fichier.parent.mkdir(parents=True, exist_ok=True)
-        np.save(fichier, np.where(z < -500, 0, z).astype("f4"))
+        z = np.vstack(lignes).astype("f4")
+        i, j = np.nonzero(z < -500)
+        if len(i):
+            lon, lat = Transformer.from_crs(2154, 4326, always_xy=True).transform(
+                x0 + (j + 0.5) * pas, y1 - (i + 0.5) * pas)
+            z[i, j] = _copernicus(lon, lat)
+        temporaire = fichier.with_suffix(".tmp.npy")
+        temporaire.parent.mkdir(parents=True, exist_ok=True)
+        np.save(temporaire, z)
+        temporaire.replace(fichier)
     return np.load(fichier), float(x0), float(y1), pas
 
 
@@ -243,23 +283,26 @@ def rayonnement(cache: Path, lat: float, lon: float, debut: int, fin: int) -> di
 
 
 def temperatures(cache: Path, lat: float, lon: float, altitude: float, debut: int, fin: int) -> list[float]:
-    """Température moyenne de chaque mois (°C), réanalyse ERA5 ramenée à l'altitude des habitations."""
-    fichier = cache / "climat" / f"temperature_{lat:.2f}_{lon:.2f}_{altitude:.0f}_{debut}_{fin}.json"
+    """Température moyenne de chaque mois (°C), ramenée à l'altitude des habitations (6,5 °C par km)."""
+    fichier = cache / "climat" / f"power_{lat:.2f}_{lon:.2f}_{debut}_{fin}.json"
     if not fichier.exists():
         r = _get(
             METEO,
             {
+                "parameters": "T2M",
+                "community": "RE",
                 "latitude": round(lat, 2),
                 "longitude": round(lon, 2),
-                "elevation": round(altitude),
-                "start_date": f"{debut}-01-01",
-                "end_date": f"{fin}-12-31",
-                "daily": "temperature_2m_mean",
-                "timezone": "GMT",
+                "start": debut,
+                "end": fin,
+                "format": "JSON",
             },
         )
         _ecrire(fichier, r.content)
-    j = json.loads(fichier.read_bytes())["daily"]
-    mois = np.array([int(t[5:7]) - 1 for t in j["time"]])
-    valeurs = np.array([np.nan if v is None else v for v in j["temperature_2m_mean"]], "f8")
-    return [round(float(np.nanmean(valeurs[mois == m])), 1) for m in range(12)]
+    j = json.loads(fichier.read_bytes())
+    mois, altitude_maille = j["properties"]["parameter"]["T2M"], j["geometry"]["coordinates"][2]
+    correction = 0.0065 * (altitude_maille - altitude)
+    return [
+        round(float(np.mean([mois[f"{a}{m:02d}"] for a in range(debut, fin + 1)])) + correction, 1)
+        for m in range(1, 13)
+    ]

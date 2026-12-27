@@ -1,21 +1,24 @@
-# Cadastre solaire
+# Adret
+
+*L'adret est le versant d'une vallée exposé au soleil.*
 
 Un cadastre solaire gratuit, au code ouvert et sans usage commercial, pour n'importe quel territoire de France métropolitaine couvert par le LiDAR HD de l'IGN.
 On cherche son adresse, on clique sur son toit, et on voit combien de panneaux il peut porter, ce qu'ils produiraient et ce qu'ils rapporteraient.
 
 - **`site/`** : une page statique. Ni serveur d'application, ni base de données, ni clé d'API, ni étape de construction.
-- **`outil/`** : un programme Python hors ligne qui télécharge les données ouvertes, calcule tout et écrit trois fichiers dans `site/data/`.
+- **`outil/`** : un programme Python hors ligne qui télécharge les données ouvertes, calcule tout et écrit les fichiers de `site/data/`.
 
 ```
-données ouvertes ──► outil (hors ligne) ──► potentiel.pmtiles   image de l'ensoleillement
-                                            batiments.pmtiles   toits, pans, panneaux posés
-                                            territoire.json     climat, réglages, bilan par commune
+données ouvertes ──► outil (hors ligne) ──► potentiel-*.pmtiles   image de l'ensoleillement
+                                            batiments-*.pmtiles   toits, pans, panneaux posés
+                                            territoire.json       climat, réglages, bilan par commune
                                                   │
                                                   ▼
                                page statique : carte + simulation dans le navigateur
 ```
 
 [PMTiles](https://docs.protomaps.com/pmtiles/) range toutes les tuiles d'une carte dans un seul fichier, lu par morceaux grâce aux requêtes HTTP `Range`. C'est ce qui permet de se passer de serveur.
+Les grands territoires sont répartis en plusieurs archives de 45 Mo au plus, car GitHub refuse les fichiers de plus de 100 Mo.
 
 ## Voir le site
 
@@ -33,16 +36,16 @@ cadastre-solaire servir          # http://localhost:8000
 Un territoire se décrit en quelques lignes (`outil/territoires/`) :
 
 ```toml
-nom = "Grand Lac"
-slug = "grand-lac"
-epci = "200068674"          # ou : communes = ["73008", "73051"]
+nom = "Savoie"
+slug = "savoie"
+departement = "73"          # ou : epci = "200068674", ou : communes = ["73008", "73051"]
 
 [parametres]                # facultatif, voir config.py
 panneau_wc = 450
 ```
 
 ```bash
-cadastre-solaire tout territoires/grand-lac.toml
+cadastre-solaire tout territoires/savoie.toml
 ```
 
 La commande enchaîne `telecharger`, `calculer` et `publier`, qui existent aussi séparément. Tout est mis en cache dans `outil/cache/` : une étape interrompue reprend où elle en était.
@@ -67,8 +70,8 @@ Tant que Pages n'est pas activé, le workflow se limite aux tests. Après l'acti
 
 ## Méthode
 
-1. **Relief et obstacles.** Le MNS LiDAR HD (un point tous les 50 cm) donne la forme des toits, des arbres et des cheminées. Pour chaque point de toit, on cherche l'horizon dans 60 directions : obstacles jusqu'à 120 m, puis montagnes jusqu'à 40 km avec courbure terrestre.
-2. **Rayonnement.** Dix ans de mesures satellite horaires (SARAH-3) sont résumés en une année type. Le rayonnement direct est ajouté quand le soleil dépasse l'horizon du point, le diffus selon la part de ciel visible (modèle de Hay-Davies).
+1. **Relief et obstacles.** Le MNS LiDAR HD (un point tous les 50 cm) donne la forme des toits, des arbres et des cheminées. Pour chaque point de toit, on cherche l'horizon dans 60 directions : obstacles jusqu'à 120 m, puis montagnes jusqu'à 40 km avec courbure terrestre. Au-delà de la frontière, où le modèle de l'IGN s'arrête, le relief vient de Copernicus.
+2. **Rayonnement.** Dix ans de mesures satellite horaires (SARAH-3) sont résumés en une année type. Un point climatique est relevé par maille habitée de 15 km, au centre de sa population, et chaque commune mélange les points voisins. Le rayonnement direct est ajouté quand le soleil dépasse l'horizon du point, le diffus selon la part de ciel visible (modèle de Hay-Davies).
 3. **Pans de toit.** Ajustement de plans locaux, croissance de régions, fusion des voisins coplanaires. L'emprise BD TOPO suit les murs, donc chaque pan peut déborder de 2,5 m s'il reste dans son plan.
 4. **Calepinage.** Sur chaque pan, on cherche la grille qui pose le plus de panneaux, à 50 cm environ des bords et obstacles, là où l'ensoleillement atteint 70 % du meilleur plan possible (« approprié ») ; « très approprié » commence à 80 %. Un toit plat reçoit des rangées inclinées à 10°.
 5. **Simulation.** Dans le navigateur : production et consommation heure par heure sur 36 journées types, autoconsommation, budget sur 25 ans, chauffe-eau solaire (méthode f-chart).
@@ -86,7 +89,9 @@ Un bâtiment sans résultat reste cliquable : trop récent pour le relevé laser
 
 - Le relevé laser a quelques années : une construction ou un arbre abattu depuis n'apparaît pas.
 - Les arbres sont opaques toute l'année, ce qui pénalise un peu les toits bordés de feuillus en hiver.
-- Un seul point climatique par territoire.
+- Le climat est le même dans toute une commune. En Savoie, il change de 0,3 % en général entre deux communes voisines, et de 4 % au plus.
+- Pour la saisie manuelle d'un toit, le site prend le point climatique le plus proche, sans mélange.
+- En altitude, la neige posée sur les panneaux n'est pas comptée, et le satellite peut la prendre pour des nuages : l'hiver y est moins fiable.
 - Les pertes de production sont forfaitaires (20 %).
 - Les profils de consommation sont génériques, et le coût au-delà de 9 kWc est un ordre de grandeur.
 - Les ombrières de parking ne sont pas traitées.
@@ -114,9 +119,10 @@ Les bibliothèques de `site/vendor/` et les données d'origine ci-dessous garden
 |---|---|---|
 | LiDAR HD, BD TOPO®, RGE ALTI®, BD ALTI®, BD ORTHO®, Plan IGN | IGN | Licence Ouverte 2.0 |
 | Rayonnement SARAH-3 | EUMETSAT CM SAF, via [Open-Meteo](https://open-meteo.com/) | CC BY 4.0 |
-| Température ERA5 | Copernicus / ECMWF, via Open-Meteo | CC BY 4.0 |
+| Température MERRA-2 | NASA, via [POWER](https://power.larc.nasa.gov/) | Données publiques |
+| Relief hors de France : [Copernicus DEM GLO-30](https://registry.opendata.aws/copernicus-dem/) | © DLR e.V. 2010-2014 et © Airbus Defence and Space GmbH 2014-2018, fourni par l'Union européenne et l'ESA dans le cadre de COPERNICUS ; tous droits réservés | Licence Copernicus DEM, usage gratuit avec mention |
 | Contours des communes | geo.api.gouv.fr | Licence Ouverte 2.0 |
 | Adresses | Base Adresse Nationale | Licence Ouverte 2.0 |
 
-L'API gratuite d'Open-Meteo est réservée aux usages non commerciaux. Elle ne sert qu'au calcul (une dizaine de requêtes), jamais au site.
+L'API gratuite d'Open-Meteo est réservée aux usages non commerciaux. Elle ne sert qu'au calcul (dix requêtes par point climatique), jamais au site.
 Les bibliothèques embarquées sont listées dans `site/vendor/LISEZMOI.md`.

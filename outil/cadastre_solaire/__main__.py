@@ -21,7 +21,7 @@ from shapely.geometry import mapping, shape
 from . import calcul, soleil, sources, tuiles
 from .config import Territoire, lire_territoire
 
-ATTRIBUTION = "Potentiel solaire calculé d'après LiDAR HD et BD TOPO® © IGN, rayonnement © EUMETSAT SARAH-3"
+ATTRIBUTION = "Potentiel solaire calculé d'après LiDAR HD et BD TOPO® © IGN, rayonnement © EUMETSAT SARAH-3, relief © Copernicus"
 
 _ctx: calcul.Contexte | None = None
 _dossier: Path | None = None
@@ -39,17 +39,23 @@ def _suivre(titre: str, taches, total: int):
 class Projet:
     def __init__(self, t: Territoire, cache: Path, site: Path, processus: int):
         self.t, self.cache, self.site, self.processus = t, cache, site, processus
-        self.objets = sources.communes(cache, t.epci, t.communes)
+        self.objets = sources.communes(cache, t.departement, t.epci, t.communes)
         self.contours = [
             (o["properties"]["code"],
              shapely.transform(shape(o["geometry"]), calcul.VERS_L93.transform, interleaved=False))
             for o in self.objets
         ]
         self.union = shapely.union_all([g for _, g in self.contours])
-        # Point climatique : centre de la population, car le centre géométrique peut être en montagne
-        poids = np.array([o["properties"].get("population") or 1 for o in self.objets], "f8")
-        xy = np.array([g.centroid.coords[0] for _, g in self.contours])
-        self.lon, self.lat = calcul.VERS_WGS84.transform(*(poids @ xy / poids.sum()))
+        # Points climatiques : on groupe les communes par maille, et chaque point est au centre de la population.
+        # On part des mairies, car le centre géométrique d'une commune de montagne peut être sur un sommet.
+        self.population = np.array([o["properties"].get("population") or 1 for o in self.objets], "f8")
+        self.mairies = np.stack(calcul.VERS_L93.transform(*np.array([o["properties"]["mairie"] for o in self.objets]).T), 1)
+        _, groupes = np.unique(self.mairies // t.parametres.maille_climat_m, axis=0, return_inverse=True)
+        self.groupes = groupes.ravel()  # indice du point climatique de chaque commune
+        self.points = np.array([
+            np.average(self.mairies[self.groupes == k], axis=0, weights=self.population[self.groupes == k])
+            for k in range(self.groupes.max() + 1)
+        ])
         xa, ya, xb, yb = self.union.bounds
         shapely.prepare(self.union)
         self.dalles = [
@@ -65,38 +71,52 @@ class Projet:
         self.resultats = cache / "resultats" / t.slug / empreinte.hexdigest()[:12]
 
     @functools.cached_property
-    def contexte(self) -> calcul.Contexte:
+    def tables(self) -> list[dict[str, np.ndarray]]:
+        """Climat horaire de chaque point climatique."""
         p = self.t.parametres
-        series = sources.rayonnement(self.cache, self.lat, self.lon, p.annee_debut, p.annee_fin)
-        return calcul.Contexte(
-            cache=self.cache, p=p,
-            climat=soleil.climat_type(series, self.lat, self.lon),
-            convergence=calcul.convergence_meridiens(self.lon, self.lat),
-            communes=self.contours,
-            relief=sources.relief(self.cache, self.union.bounds, p.portee_relief_m),
-        )
+        return [
+            soleil.tables_horaires(sources.rayonnement(self.cache, lat, lon, p.annee_debut, p.annee_fin), lat, lon)
+            for lon, lat in zip(*calcul.VERS_WGS84.transform(*self.points.T))
+        ]
 
     @functools.cached_property
-    def temperatures(self) -> list[float]:
-        # Les habitations occupent surtout le bas du relief : on prend le premier quartile des altitudes
-        z, x0, y0, pas = self.contexte.relief
-        xa, ya, xb, yb = self.union.bounds
-        x, y = np.meshgrid(np.arange(xa, xb, 250), np.arange(ya, yb, 250))
-        dedans = shapely.contains_xy(self.union, x, y)
-        i, j = ((y0 - y[dedans]) / pas).astype(int), ((x[dedans] - x0) / pas).astype(int)
+    def contexte(self) -> calcul.Contexte:
         p = self.t.parametres
-        return sources.temperatures(self.cache, self.lat, self.lon, float(np.percentile(z[i, j], 25)),
-                                    p.annee_debut, p.annee_fin)
+        communes = []
+        for (code, contour), xy, population in zip(self.contours, self.mairies, self.population):
+            lon, lat = calcul.VERS_WGS84.transform(*xy)
+            # Mélange des points voisins : sans lui, le climat ferait une marche entre deux mailles
+            d2 = ((self.points - xy) ** 2).sum(1) / p.lissage_climat_m**2
+            climat = soleil.climat_type(self.tables, np.exp(-(d2 - d2.min()) / 2), lat, lon)
+            communes.append(calcul.Commune(code, contour, lat, lon, climat, population))
+        return calcul.Contexte(cache=self.cache, p=p, communes=communes,
+                               relief=sources.relief(self.cache, self.union.bounds, p.portee_relief_m))
+
+    @functools.cached_property
+    def temperatures(self) -> list[list[float]]:
+        """Moyennes mensuelles de chaque point climatique, à l'altitude moyenne de ses habitants."""
+        z, x0, y0, pas = self.contexte.relief
+        i, j = ((y0 - self.mairies[:, 1]) / pas).astype(int), ((self.mairies[:, 0] - x0) / pas).astype(int)
+        p = self.t.parametres
+        sortie = []
+        for k, (lon, lat) in enumerate(zip(*calcul.VERS_WGS84.transform(*self.points.T))):
+            ici = self.groupes == k
+            altitude = float(np.average(z[i, j][ici], weights=self.population[ici]))
+            sortie.append(sources.temperatures(self.cache, lat, lon, altitude, p.annee_debut, p.annee_fin))
+        return sortie
 
     # -- Étape 1 --
     def telecharger(self) -> None:
         print(f"{self.t.nom} : {len(self.contours)} commune(s), {len(self.dalles)} dalles de 1 km²")
         ctx = self.contexte
-        print(f"  températures mensuelles : {self.temperatures}")
-        with ThreadPoolExecutor(6) as pool:
+        moyennes = [sum(t) / 12 for t in self.temperatures]
+        print(f"  climat : {len(self.points)} point(s), de {min(moyennes):.1f} à {max(moyennes):.1f} °C en moyenne, "
+              f"optimum moyen {ctx.optimum:.0f} kWh/m²/an", flush=True)
+        with ThreadPoolExecutor(8) as pool:
             _suivre("bâtiments", [pool.submit(sources.batiments, self.cache, *d) for d in self.dalles], len(self.dalles))
         utiles = [d for d in self.dalles if calcul.batiments_retenus(ctx, *d)]
-        with ThreadPoolExecutor(6) as pool:
+        print(f"  {len(utiles)} dalles bâties", flush=True)
+        with ThreadPoolExecutor(8) as pool:
             taches = [pool.submit(f, self.cache, *d, ctx.p.marge_m, False)
                       for d in utiles for f in (sources.dalle_mns, sources.dalle_sol)]
             _suivre("altitudes", taches, len(taches))
@@ -131,26 +151,28 @@ class Projet:
                  for x, y in tuiles.tuiles_couvrant(web, tuiles.ZOOM_VECTEUR[0])]
             v.append(pool.submit(tuiles.points, self.resultats, ctx.optimum, seuils))
             _suivre("tuiles", r + v, len(r) + len(v))
-        for nom, taches, genre, zooms in (
-            ("potentiel", r, "raster", (tuiles.ZOOM_RACINE, tuiles.ZOOM_RASTER)),
-            ("batiments", v, "vecteur", (tuiles.ZOOM_POINTS[0], tuiles.ZOOM_VECTEUR[1])),
+        archives = {}
+        for nom, taches, genre, zooms, racine in (
+            ("potentiel", r, "raster", (tuiles.ZOOM_RACINE, tuiles.ZOOM_RASTER), tuiles.ZOOM_RACINE),
+            ("batiments", v, "vecteur", (tuiles.ZOOM_POINTS[0], tuiles.ZOOM_VECTEUR[1]), tuiles.ZOOM_VECTEUR[0]),
         ):
             liste = [t for tache in taches for t in tache.result()]
             if not liste:
                 raise SystemExit("Aucun résultat à publier : lancez d'abord `calculer`.")
-            fichier = self.site / f"{nom}.pmtiles"
-            tuiles.ecrire_pmtiles(fichier, liste, genre, zooms, bornes, ATTRIBUTION)
-            print(f"  {fichier} : {len(liste)} tuiles, {fichier.stat().st_size / 1e6:.1f} Mo")
-        self._territoire(bornes, classes_couleur)
+            debuts = tuiles.ecrire_archives(self.site, nom, liste, genre, zooms, racine, bornes, ATTRIBUTION)
+            archives[nom] = {"zooms": zooms, "racine": racine, "debuts": debuts}
+            total = sum(f.stat().st_size for f in self.site.glob(f"{nom}-*.pmtiles"))
+            print(f"  {nom} : {len(liste)} tuiles, {total / 1e6:.1f} Mo en {len(debuts)} archive(s)")
+        self._territoire(bornes, classes_couleur, archives)
 
-    def _territoire(self, bornes, classes_couleur) -> None:
-        ctx, p, c = self.contexte, self.t.parametres, self.contexte.climat
+    def _territoire(self, bornes, classes_couleur, archives) -> None:
+        ctx, p = self.contexte, self.t.parametres
         noms = {o["properties"]["code"]: o["properties"]["nom"] for o in self.objets}
         vide = {"batiments": 0, "surface": 0.0, "classes": [0, 0, 0], "kwc": 0.0, "mwh": 0.0}
         bilan = {
-            code: {"code": code, "nom": noms[code], "bornes": [round(v, 4) for v in tuiles.bornes_wgs84(contour)],
-                   **vide, "classes": [0, 0, 0]}
-            for code, contour in self.contours
+            c.code: {"code": c.code, "nom": noms[c.code], "bornes": [round(v, 4) for v in tuiles.bornes_wgs84(c.contour)],
+                     "zone": int(k), **vide, "classes": [0, 0, 0]}
+            for c, k in zip(ctx.communes, self.groupes)
         }
         for d in self.dalles:
             for b in calcul.relire(self.resultats / f"{d[0]}_{d[1]}.json.z"):
@@ -171,21 +193,28 @@ class Projet:
             "nom": self.t.nom,
             "date": datetime.date.today().isoformat(),
             "bornes": [round(v, 5) for v in bornes],
-            "latitude": round(self.lat, 4),
-            "longitude": round(self.lon, 4),
             "optimum": round(ctx.optimum),
             "seuils": [p.seuil_approprie, p.seuil_tres_approprie],
             "panneau": {"long": p.panneau_long_m, "large": p.panneau_large_m, "wc": p.panneau_wc,
                         "pas_plat": p.pas_rangee_toit_plat_m, "inclinaison_plat": p.inclinaison_toit_plat_deg},
             "ratio_performance": p.ratio_performance,
             "couleurs": {"teintes": tuiles.COULEURS, "bornes": classes_couleur},
-            "climat": {
-                "annees": [p.annee_debut, p.annee_fin],
-                "albedo": p.albedo,
-                "temperature": self.temperatures,
-                "direct": np.round(c.profil_direct).astype(int).tolist(),
-                "diffus": np.round(c.profil_diffus).astype(int).tolist(),
-            },
+            "annees": [p.annee_debut, p.annee_fin],
+            "archives": archives,
+            "zones": [
+                {
+                    "latitude": round(lat, 4),
+                    "longitude": round(lon, 4),
+                    "climat": {
+                        "albedo": p.albedo,
+                        "temperature": temperature,
+                        "direct": np.round(table["profil_direct"]).astype(int).tolist(),
+                        "diffus": np.round(table["profil_diffus"]).astype(int).tolist(),
+                    },
+                }
+                for lon, lat, table, temperature in zip(*calcul.VERS_WGS84.transform(*self.points.T), self.tables,
+                                                        self.temperatures)
+            ],
             "communes": sorted(bilan.values(), key=lambda ligne: -ligne["mwh"]),
             "contour": mapping(contour),
         }

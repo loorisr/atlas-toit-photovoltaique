@@ -22,7 +22,8 @@ def climat():
     heure = (debut - debut.astype("datetime64[D]")).astype(int) / 60
     _, s = soleil.position(jour[:, None], heure[:, None] + (np.arange(6) + 0.5) / 6, LAT, LON)
     g = np.array([0.3, 0.55, 0.75])[jour % 3] * soleil.extraterrestre(jour) * np.where(s > 0, s, 0).mean(1)
-    return soleil.climat_type({"t": t, "g": g, "b": g * 2 / 3, "d": g / 3}, LAT, LON)
+    tables = soleil.tables_horaires({"t": t, "g": g, "b": g * 2 / 3, "d": g / 3}, LAT, LON)
+    return soleil.climat_type([tables], [1], LAT, LON)
 
 
 def scene(z, pixels, a, b, climat, loin=None):
@@ -57,6 +58,18 @@ def test_hauteur_du_soleil_au_solstice():
 def test_energie_conservee(climat):
     reconstruit = np.bincount(climat.mois, climat.direct * climat.sin_h, 12) + climat.diffus
     np.testing.assert_allclose(reconstruit, climat.global_h, rtol=0.01)
+
+
+def test_melange_de_points_climatiques(climat):
+    def point(facteur):
+        cles = ("direct_h", "diffus", "global_h", "profil_direct", "profil_diffus")
+        return {c: np.full((12, 3, 24) if "profil" in c else (12, 24), facteur * 100.0) for c in cles}
+
+    moitie, double = point(0.5), point(2)
+    mele = soleil.climat_type([moitie, double], [2, 1], LAT, LON)
+    np.testing.assert_allclose(mele.global_h, soleil.climat_type([point(1)], [1], LAT, LON).global_h)
+    np.testing.assert_allclose(soleil.climat_type([moitie, double], [1, 0], LAT, LON).diffus * 4,
+                               soleil.climat_type([moitie, double], [0, 1], LAT, LON).diffus)
 
 
 def test_types_de_jour_ordonnes(climat):
@@ -155,7 +168,7 @@ def test_calepinage_rectangle():
 # --- Publication -------------------------------------------------------------
 
 
-def test_table_de_couleurs_et_png():
+def test_table_de_couleurs_et_image():
     table, bornes = tuiles.table_couleurs(1600)
     assert table[0] == 0 and table[1] == 1 and table[255] == len(tuiles.COULEURS)
     assert (np.diff(table.astype(int)) >= 0).all() and len(bornes) == len(tuiles.COULEURS) - 1
@@ -165,7 +178,7 @@ def test_table_de_couleurs_et_png():
 
     indices = np.zeros((512, 512), "u1")
     indices[5, 7] = 15
-    im = Image.open(io.BytesIO(tuiles._png(indices))).convert("RGBA")
+    im = Image.open(io.BytesIO(tuiles._image(indices))).convert("RGBA")
     assert im.getpixel((0, 0))[3] == 0
     assert "#%02x%02x%02x" % im.getpixel((7, 5))[:3] == tuiles.COULEURS[-1]
 

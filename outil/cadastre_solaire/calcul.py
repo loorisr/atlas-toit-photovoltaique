@@ -25,33 +25,43 @@ VERS_L93 = Transformer.from_crs(4326, 2154, always_xy=True)
 
 
 @dataclass
+class Commune:
+    code: str
+    contour: object  # Lambert 93
+    lat: float
+    lon: float
+    climat: Climat
+    population: float = 1.0
+
+    def __post_init__(self):
+        c = self.climat
+        # azimut géographique = azimut Lambert 93 + convergence
+        self.convergence = Proj(2154).get_factors(self.lon, self.lat).meridian_convergence
+        az = np.radians((c.azimut - self.convergence) % 360)
+        cos_h = np.sqrt(1 - c.sin_h**2)
+        self.soleil = (c.mois, az, c.sin_h / cos_h, cos_h * np.sin(az), cos_h * np.cos(az), c.sin_h, c.direct)
+
+
+@dataclass
 class Contexte:
     """Tout ce qui est commun aux dalles. Partagé avec les processus fils par `fork`."""
 
     cache: Path
     p: Parametres
-    climat: Climat
-    convergence: float  # azimut géographique = azimut Lambert 93 + convergence
-    communes: list[tuple[str, object]]  # (code INSEE, contour Lambert 93)
+    communes: list[Commune]
     relief: tuple[np.ndarray, float, float, float]
-    optimum: float = 0.0
 
     def __post_init__(self):
-        self.optimum = meilleur_plan(self.climat, self.p.albedo)[0]
-        c = self.climat
-        az = np.radians((c.azimut - self.convergence) % 360)
-        cos_h = np.sqrt(1 - c.sin_h**2)
-        self.soleil = (c.mois, az, c.sin_h / cos_h, cos_h * np.sin(az), cos_h * np.cos(az), c.sin_h, c.direct)
+        # Une seule référence pour tout le territoire : une couleur ou une classe veut dire partout la même chose
+        self.optimum = float(np.average([meilleur_plan(c.climat, self.p.albedo)[0] for c in self.communes],
+                                        weights=[c.population for c in self.communes]))
         self.rayons = noyaux.rayons_proches(self.p.azimuts, self.p.marge_m)
-
-
-def convergence_meridiens(lon: float, lat: float) -> float:
-    return Proj(2154).get_factors(lon, lat).meridian_convergence
+        self.arbre = shapely.STRtree([c.contour for c in self.communes])
 
 
 def batiments_retenus(ctx: Contexte, kx: int, ky: int) -> list[dict]:
     """Bâtiments dont le point intérieur est dans la dalle et dans le territoire."""
-    retenus = []
+    candidats = []
     for b in sources.batiments(ctx.cache, kx, ky):
         geo = shapely.make_valid(shapely.force_2d(shape(b["geometry"])))
         point = geo.representative_point()
@@ -61,10 +71,13 @@ def batiments_retenus(ctx: Contexte, kx: int, ky: int) -> list[dict]:
         if (geo.area < ctx.p.surface_min_batiment_m2 or a["nature"] in NATURES_EXCLUES
                 or a["etat_de_l_objet"] not in (None, "En service")):
             continue
-        commune = next((code for code, contour in ctx.communes if contour.contains(point)), None)
-        if commune:
-            retenus.append({"geo": geo, "commune": commune, **a})
-    return retenus
+        candidats.append((point, {"geo": geo, **a}))
+    if not candidats:
+        return []
+    lieu = {}
+    for n, k in ctx.arbre.query([point for point, _ in candidats], predicate="within").T.tolist():
+        lieu.setdefault(n, ctx.communes[k])
+    return [{**b, "lieu": lieu[n]} for n, (_, b) in enumerate(candidats) if n in lieu]
 
 
 def _fenetre(geo, x0: float, y0: float, forme: tuple[int, int]):
@@ -95,7 +108,7 @@ def _vecteurs(azimut_grille: float, contraction: float):
     return np.cos(a), -np.sin(a), np.sin(a) * contraction, np.cos(a) * contraction
 
 
-def _calepiner(ctx: Contexte, geo, dans_pan, irr, pente, azimut):
+def _calepiner(ctx: Contexte, lieu: Commune, geo, dans_pan, irr, pente, azimut):
     """Pose les panneaux sur un pan. Renvoie un dict, ou None si rien ne tient."""
     p = ctx.p
     # Un pixel (50 cm) de recul par rapport aux bords et aux obstacles
@@ -109,8 +122,8 @@ def _calepiner(ctx: Contexte, geo, dans_pan, irr, pente, azimut):
     plat = pente < p.pente_plate_deg
     if plat:
         azimut = _axe_principal(geo)
-        facteur = (plan_degage(ctx.climat, p.inclinaison_toit_plat_deg, azimut + ctx.convergence, p.albedo)
-                   / plan_degage(ctx.climat, 0, 180, p.albedo))
+        facteur = (plan_degage(lieu.climat, p.inclinaison_toit_plat_deg, azimut + lieu.convergence, p.albedo)
+                   / plan_degage(lieu.climat, 0, 180, p.albedo))
         profondeur = p.panneau_large_m * np.cos(np.radians(p.inclinaison_toit_plat_deg))
         essais = [(2, p.panneau_long_m + jeu, profondeur, p.pas_rangee_toit_plat_m, 1.0)]
     else:
@@ -148,7 +161,8 @@ def _calepiner(ctx: Contexte, geo, dans_pan, irr, pente, azimut):
 def _sans_resultat(b: dict, motif: str) -> dict:
     """Bâtiment gardé sur la carte sans calcul : le site propose alors une saisie manuelle.
 
-    motif : « recent » (rien de bâti au moment du relevé laser) ou « illisible » (aucun pan reconnu).
+    motif : « absent » (pas de relevé laser à cet endroit), « recent » (rien de bâti au moment du relevé)
+    ou « illisible » (aucun pan reconnu).
     """
     return {**_identite(b), "surface": round(b["geo"].area, 1), "classes": [0, 0, 0], "irr": 0, "panneaux": 0,
             "kwh": 0, "pans": [], "motif": motif}
@@ -156,7 +170,7 @@ def _sans_resultat(b: dict, motif: str) -> dict:
 
 def _identite(b: dict) -> dict:
     return {"id": b["cleabs"].removeprefix("BATIMENT").lstrip("0"), "rnb": b["identifiants_rnb"],
-            "commune": b["commune"], "usage": b["usage_1"], "hauteur": b["hauteur"],
+            "commune": b["lieu"].code, "usage": b["usage_1"], "hauteur": b["hauteur"],
             "geo": shapely.to_wkb(b["geo"]).hex()}
 
 
@@ -188,7 +202,12 @@ def traiter_dalle(ctx: Contexte, kx: int, ky: int) -> tuple[list[dict], dict[str
     for n, b in enumerate(bats):
         f = _fenetre(b["geo"].buffer(p.debord_m + 1), x0, y0, z.shape)
         fen = np.s_[f[0]:f[1], f[2]:f[3]]
-        masque = (emprise[fen] == n) & toit[fen]
+        lieu = b["lieu"]
+        sol_bati = emprise[fen] == n
+        masque = sol_bati & toit[fen]
+        if (z[fen][sol_bati] < -500).sum() > 0.5 * sol_bati.sum():
+            sortie.append(_sans_resultat(b, "absent"))
+            continue
         if masque.sum() * PAS**2 < p.surface_min_batiment_m2 / 2:
             sortie.append(_sans_resultat(b, "recent"))
             continue
@@ -216,8 +235,8 @@ def traiter_dalle(ctx: Contexte, kx: int, ky: int) -> tuple[list[dict], dict[str
         centre = b["geo"].representative_point()
         loin = noyaux.horizon_lointain(rel, rx, ry, rpas, centre.x, centre.y, float(np.median(alt)), p.azimuts,
                                        float(p.marge_m), float(p.portee_relief_m))
-        mensuel = noyaux.irradiation(z, ii + f[0], jj + f[2], alt, a, b_, loin, *ctx.rayons, *ctx.soleil,
-                                     ctx.climat.diffus, ctx.climat.global_h, p.albedo)
+        mensuel = noyaux.irradiation(z, ii + f[0], jj + f[2], alt, a, b_, loin, *ctx.rayons, *lieu.soleil,
+                                     lieu.climat.diffus, lieu.climat.global_h, p.albedo)
         annuel = mensuel.sum(1)
         raster.append((ii + f[0], jj + f[2], np.clip(np.round(annuel / ECHELLE_RASTER), 1, 255)))
 
@@ -232,10 +251,10 @@ def traiter_dalle(ctx: Contexte, kx: int, ky: int) -> tuple[list[dict], dict[str
             aire = PAS**2 / np.cos(np.radians(pente))
             classes += np.bincount(2 - np.digitize(annuel[px], seuils), minlength=3) * aire
             azimut = float(np.degrees(np.arctan2(-pa, -pb))) % 360
-            pose = _calepiner(ctx, b["geo"], etiq == k, irr, pente, azimut)
+            pose = _calepiner(ctx, lieu, b["geo"], etiq == k, irr, pente, azimut)
             mois = mensuel[px].mean(0)
             pan = {"s": round(float(px.sum() * aire), 1), "p": round(pente),
-                   "a": round((azimut + ctx.convergence) % 360) % 360,
+                   "a": round((azimut + lieu.convergence) % 360) % 360,
                    "m": [round(float(v)) for v in mois], "n": 0}
             if pose:
                 oi, oj = pose["origine"]
@@ -243,7 +262,7 @@ def traiter_dalle(ctx: Contexte, kx: int, ky: int) -> tuple[list[dict], dict[str
                 pan |= {"n": pose["n"], "t": pose["pose"], "o": [round(lon, 7), round(lat, 7)], "r": pose["rangs"],
                         "m": [round(float(v)) for v in mois * pose["facteur"]]}
                 if pose["pose"] == 2:
-                    pan["a"] = round((pose["azimut"] + ctx.convergence) % 360) % 360
+                    pan["a"] = round((pose["azimut"] + lieu.convergence) % 360) % 360
             pans.append(pan)
         if not pans:
             sortie.append(_sans_resultat(b, "illisible"))
