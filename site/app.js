@@ -219,7 +219,7 @@ function creerCarte() {
       ],
     },
   });
-  if (petitEcran.matches) carte.once("movestart", () => { // laisse la place à la légende ; le bouton « i » la rouvre
+  if (petitEcran.matches) carte.once("idle", () => { // laisse la place à la légende ; le bouton « i » la rouvre
     const mention = $(".maplibregl-ctrl-attrib");
     mention?.classList.remove("maplibregl-compact-show");
     mention?.removeAttribute("open");
@@ -295,11 +295,11 @@ function batimentProche(point, rayonMax) {
 }
 
 /** Va à un point et ouvre le toit qui s'y trouve (ou le plus proche, dans `marge` pixels). */
-function allerA(lngLat, zoom, marge = 4) {
+function allerA(lngLat, zoom, marge = 4, adresse) {
   return new Promise((fini) => {
     carte.once("moveend", () => carte.once("idle", () => {
       const f = batimentProche(carte.project(lngLat), marge);
-      if (f) choisir(f);
+      if (f) choisir(f, undefined, adresse);
       fini(Boolean(f));
     }));
     carte.flyTo({ center: lngLat, zoom, duration: sansMouvement.matches ? 0 : 1600 });
@@ -370,7 +370,7 @@ function brancherRecherche() {
       return;
     }
     // À ce zoom, 100 pixels font environ 30 m : le point d'adresse est souvent au portail
-    if (!await allerA({ lng, lat }, 18.5, 100)) annoncer("Pas de toit repéré à cette adresse. Choisissez le bon bâtiment sur la carte.");
+    if (!await allerA({ lng, lat }, 18.5, 100, f.properties.name)) annoncer("Pas de toit repéré à cette adresse. Choisissez le bon bâtiment sur la carte.");
   }
 
   champ.addEventListener("input", () => { clearTimeout(attente); attente = setTimeout(chercherSansEchec, 250); });
@@ -415,7 +415,7 @@ const PAS_DE_RESULTAT = {
   illisible: "Le relevé laser ne permet pas de reconnaître la forme de ce toit, souvent parce qu’il est petit ou caché par des arbres.",
 };
 
-function choisir(f, nombreVoulu) {
+function choisir(f, nombreVoulu, adresse) {
   if (toit) marquer(toit.id, false);
   const p = f.properties;
   const lieu = milieu(f);
@@ -424,9 +424,9 @@ function choisir(f, nombreVoulu) {
   toit.zone = { ...territoire, ...territoire.zones[toit.commune.zone] }; // soleil et climat du secteur
   marquer(f.id, true);
 
-  $("#titre").textContent = "Votre toit";
+  $("#titre").textContent = adresse ?? "Votre toit";
   const demande = f.id;
-  lire(`${GEOCODAGE}/reverse?lon=${lieu.lng}&lat=${lieu.lat}&index=address&limit=1`).then((r) => {
+  if (!adresse) lire(`${GEOCODAGE}/reverse?lon=${lieu.lng}&lat=${lieu.lat}&index=address&limit=1`).then((r) => {
     const a = r.features[0]?.properties;
     if (a && a.distance < 60 && toit?.id === demande) $("#titre").textContent = a.name;
   }).catch(() => {}); // sans adresse, le titre par défaut suffit
