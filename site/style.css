@@ -87,9 +87,9 @@ button { font: inherit; color: inherit; cursor: pointer; }
 #contenu > footer p { margin: .1rem 0 0; }
 
 .entete { padding: 1rem 1.25rem .75rem; position: relative; z-index: 3; }
-.marque { display: flex; align-items: center; gap: .55rem; margin: 0 0 .8rem; font-weight: 650; letter-spacing: -.01em; }
+.marque { display: flex; align-items: center; gap: .65rem; margin: 0 0 .8rem; font-weight: 650; line-height: 1.25; letter-spacing: -.01em; }
 .marque img { border-radius: 8px; }
-#territoire { color: var(--encre-2); font-weight: 450; }
+#territoire { display: block; color: var(--encre-2); font-size: .875rem; font-weight: 450; letter-spacing: 0; }
 
 #recherche { position: relative; }
 .champ { display: flex; align-items: center; gap: .65rem; padding: 0 1rem; height: 3.25rem; border-radius: 16px; background: var(--fond-2); }

@@ -1,6 +1,4 @@
-# Adret
-
-*L'adret est le versant d'une vallée exposé au soleil.*
+# Atlas toit photovoltaïque
 
 Un cadastre solaire gratuit, au code ouvert et sans usage commercial, pour n'importe quel territoire de France métropolitaine couvert par le LiDAR HD de l'IGN.
 On cherche son adresse, on clique sur son toit, et on voit combien de panneaux il peut porter, ce qu'ils produiraient et ce qu'ils rapporteraient.

@@ -36,8 +36,8 @@ async function demarrer() {
     annoncer("Les fichiers du dossier data/ manquent. Lancez l’outil de calcul pour les produire.", true);
     throw e;
   }
-  document.title = `Cadastre solaire – ${territoire.nom}`;
-  $("#territoire").textContent = territoire.nom;
+  document.title = `Atlas toit photovoltaïque – Cadastre solaire ${territoire.nom}`;
+  $("#territoire").textContent = `Cadastre solaire, ${territoire.nom}`;
   afficherTerritoire();
   creerCarte();
   brancherRecherche();
