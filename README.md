@@ -58,7 +58,7 @@ Mesuré avec 4 cœurs :
 | `calculer` | 2 min | 30 min, dont une partie à attendre le téléchargement |
 | `publier` | 1 min | 13 min |
 | Cache | 3 Go | 42 Go |
-| `site/data/` | 28 Mo | 171 Mo |
+| `site/data/` | 28 Mo | 174 Mo |
 
 (*) Avec deux téléchargements en parallèle : le service de l'IGN met 5 à 7 secondes par dalle de 1 km², et c'est lui qui fixe la durée. Prévoyez environ 2 h avec la seule commande `telecharger`.
 
