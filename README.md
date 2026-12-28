@@ -77,8 +77,8 @@ Tant que Pages n'est pas activé, le workflow se limite aux tests. Après l'acti
 1. **Relief et obstacles.** Le MNS LiDAR HD (un point tous les 50 cm) donne la forme des toits, des arbres et des cheminées. Pour chaque point de toit, on cherche l'horizon dans 60 directions : obstacles jusqu'à 120 m, puis montagnes jusqu'à 40 km avec courbure terrestre. Au-delà de la frontière, où le modèle de l'IGN s'arrête, le relief vient de Copernicus.
 2. **Rayonnement.** Dix ans de mesures satellite horaires (SARAH-3) sont résumés en une année type. Un point climatique est relevé par maille habitée de 15 km, au centre de sa population, et chaque commune mélange les points voisins. Le rayonnement direct est ajouté quand le soleil dépasse l'horizon du point, le diffus selon la part de ciel visible (modèle de Hay-Davies).
 3. **Pans de toit.** Ajustement de plans locaux, croissance de régions, fusion des voisins coplanaires. L'emprise BD TOPO suit les murs, donc chaque pan peut déborder de 2,5 m s'il reste dans son plan.
-4. **Calepinage.** Sur chaque pan, on cherche la grille qui pose le plus de panneaux, à 50 cm environ des bords et obstacles, là où l'ensoleillement atteint 70 % du meilleur plan possible (« approprié ») ; « très approprié » commence à 80 %. Ce meilleur plan est une moyenne du territoire, pondérée par la population : une couleur veut dire la même chose partout, mais un même toit peut changer de classe si on agrandit le territoire. Un toit plat reçoit des rangées inclinées à 10°.
-5. **Simulation.** Dans le navigateur : production et consommation heure par heure sur 36 journées types, autoconsommation, budget sur 25 ans, chauffe-eau solaire (méthode f-chart).
+4. **Calepinage.** Sur chaque pan, on cherche les rangs qui posent le plus de panneaux, à 30 cm des bords et obstacles (50 cm sur un toit plat), là où l'ensoleillement atteint 70 % du meilleur plan possible (« approprié ») ; « très approprié » commence à 80 %. Ce meilleur plan est une moyenne du territoire, pondérée par la population : une couleur veut dire la même chose partout, mais un même toit peut changer de classe si on agrandit le territoire. Un toit plat reçoit des rangées inclinées à 10°. Un point isolé qui dépasse de moins de 30 cm (tuile, crochet, bruit de mesure) n'est pas un obstacle, et un rang peut se décaler par rapport aux autres s'il porte ainsi plus de panneaux.
+5. **Simulation.** Dans le navigateur : production et consommation heure par heure sur 36 journées types, autoconsommation, recharge d'une voiture électrique, budget sur 25 ans, chauffe-eau solaire (méthode f-chart).
 
 Un bâtiment sans résultat reste cliquable : trop récent pour le relevé laser, ou toit non reconnu. Le site l'explique et propose de décrire le pan à la main (surface, pente, orientation), alors sans ombrage.
 
@@ -97,6 +97,8 @@ Un bâtiment sans résultat reste cliquable : trop récent pour le relevé laser
 - Pour la saisie manuelle d'un toit, le site prend le point climatique le plus proche, sans mélange.
 - En altitude, la neige posée sur les panneaux n'est pas comptée, et le satellite peut la prendre pour des nuages : l'hiver y est moins fiable.
 - Les pertes de production sont forfaitaires (20 %).
+- Une fenêtre de toit posée à fleur n'est pas visible dans le relevé laser : des panneaux peuvent la recouvrir.
+- La recharge de la voiture est répartie également entre les jours : l'autoconsommation est surestimée si on ne recharge en journée que le week-end.
 - Les profils de consommation sont génériques, et le coût au-delà de 9 kWc est un ordre de grandeur.
 - Les ombrières de parking ne sont pas traitées.
 

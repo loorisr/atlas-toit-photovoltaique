@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
-  JOURS, bilan, chauffeEau, conseiller, consommation, cout, panManuel, panneaux, productionPan, rentabilite, repartir, soleil, somme,
+  JOURS, VOITURE_KWH_KM, bilan, chauffeEau, conseiller, consommation, cout, panManuel, panneaux, productionPan, rentabilite, repartir, soleil, somme,
 } from "../simulateur.js";
 
 const eco = JSON.parse(readFileSync(new URL("../economie.json", import.meta.url)));
@@ -43,6 +43,22 @@ test("chauffer l'eau en journée augmente l'autoconsommation", () => {
   const p = [productionPan(sud, territoire)];
   const auto = (eau) => bilan(p, [8], consommation({ kwh: 5000, presence: "absent", eau, chauffage: false }), 450).autoconsomme;
   assert.ok(auto("jour") > auto("nuit") * 1.2);
+});
+
+test("la voiture s'ajoute à la consommation et rend les panneaux plus rentables", () => {
+  const foyer = { kwh: 4500, presence: "absent", eau: "non", chauffage: false };
+  const p = [productionPan(sud, territoire)];
+  const total = (c) => somme(c.map((h, m) => somme(h) * JOURS[m]));
+  proche(total(consommation({ ...foyer, voiture: null })), 4500, 1);
+  const gain = (voiture) => {
+    const conso = consommation({ ...foyer, voiture });
+    if (voiture) proche(total(conso), 4500 + voiture.km * VOITURE_KWH_KM, 1);
+    return rentabilite(bilan(p, [8], conso, 450), 3.6, eco).gain;
+  };
+  const [sans, nuit, soir, jour] = [null, "nuit", "soir", "jour"].map((recharge) => gain(recharge && { km: 12000, recharge }));
+  assert.ok(sans <= nuit && nuit < soir && soir < jour, String([sans, nuit, soir, jour]));
+  const conseil = (voiture) => conseiller([sud], p, consommation({ ...foyer, voiture }), 450, eco);
+  assert.ok(conseil({ km: 12000, recharge: "jour" }) > conseil(null));
 });
 
 test("le bilan reste cohérent", () => {
@@ -94,6 +110,15 @@ test("géométrie des panneaux : dimensions, sens et nombre", () => {
   proche(m([liste[0][0], liste[0][1]]), 1.134, 0.005); // portrait : petit côté à l'horizontale
   proche(m([liste[0][1], liste[0][2]]), 1.762 * Math.cos(Math.PI / 6), 0.005); // grand côté raccourci par la pente
   assert.ok(liste[10][0][1] < liste[0][0][1]); // le rang suivant est plus bas sur un pan sud
+});
+
+test("un rang décalé garde ses panneaux jointifs", () => {
+  const droit = panneaux({ ...sud, r: [[0, 0, 3], [1, 0, 3]] }, 6, territoire.panneau);
+  const decale = panneaux({ ...sud, r: [[0, 0, 3], [1, -0.5, 3]] }, 6, territoire.panneau);
+  assert.deepEqual(decale.slice(0, 3), droit.slice(0, 3));
+  const ecart = (a, b) => (b[0][0] - a[0][0]) * 111320 * Math.cos(45.7 * Math.PI / 180);
+  proche(Math.abs(ecart(droit[3], decale[3])), 0.577, 0.001); // un demi-panneau
+  proche(ecart(decale[3], decale[4]), ecart(droit[3], droit[4]), 1e-6);
 });
 
 test("pan décrit à la main : le sud l'emporte, et l'horizontale rend le global", () => {

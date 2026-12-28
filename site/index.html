@@ -98,6 +98,7 @@
               <thead><tr><th scope="col">Orientation</th><th scope="col">Pente</th><th scope="col">Surface</th><th scope="col">Soleil <span class="unite">kWh/m²/an</span></th><th scope="col">Panneaux</th></tr></thead>
               <tbody></tbody>
             </table></div>
+            <p class="aide" id="reculs">Les panneaux sont posés à 30 cm des bords et des obstacles (50 cm sur un toit plat), sur les parties assez ensoleillées.</p>
             <p class="aide" id="rendement"></p>
             <h3>Eau chaude solaire</h3>
             <label class="ligne" for="personnes"><span>Personnes dans le logement</span><span class="saisie"><input type="number" id="personnes" min="1" max="12" value="4" inputmode="numeric"></span></label>
@@ -106,10 +107,17 @@
         </div>
 
         <div class="panneau" role="tabpanel" id="p-conso" aria-labelledby="o-conso" hidden>
-          <label class="ligne" for="kwh"><span>Électricité par an</span><span class="saisie"><input type="number" id="kwh" min="100" step="100" inputmode="numeric"> kWh</span></label>
+          <label class="ligne" for="kwh"><span>Électricité par an<span id="hors-voiture" hidden>, hors voiture</span></span><span class="saisie"><input type="number" id="kwh" min="100" step="100" inputmode="numeric"> kWh</span></label>
           <label class="ligne" for="eau"><span>Ballon d’eau chaude</span>
             <select id="eau"><option value="non">Pas électrique</option><option value="nuit">Électrique, la nuit</option><option value="jour">Électrique, en journée</option></select></label>
           <label class="ligne" for="chauffage"><span>Chauffage électrique</span><input type="checkbox" role="switch" id="chauffage"></label>
+          <label class="ligne" for="voiture"><span>Voiture électrique</span><input type="checkbox" role="switch" id="voiture"></label>
+          <div id="details-voiture" hidden>
+            <label class="ligne" for="km"><span>Kilomètres par an</span><span class="saisie"><input type="number" id="km" min="0" max="100000" step="1000" value="12000" inputmode="numeric"> km</span></label>
+            <label class="ligne" for="recharge"><span>Recharge à la maison</span>
+              <select id="recharge"><option value="nuit">La nuit</option><option value="soir">Le soir, au retour</option><option value="jour">En journée</option></select></label>
+            <p id="effet-voiture" class="aide"></p>
+          </div>
           <fieldset id="presence">
             <legend>En journée</legend>
             <div class="segments">
@@ -165,9 +173,9 @@
     <h3>Ensoleillement</h3>
     <p>Le relevé laser LiDAR HD de l’IGN décrit chaque toit, arbre et cheminée avec un point d’altitude tous les 50 cm. Pour chaque point de toit, l’outil cherche ce qui masque le ciel dans 60 directions : les obstacles proches, puis les montagnes jusqu’à 40 km. Il cumule ensuite le rayonnement mesuré par satellite <span data-annees></span>, au fil de la course du soleil. Ce rayonnement est relevé tous les 15 km environ, puis lissé entre communes.</p>
     <h3>Panneaux</h3>
-    <p>Les pans de toit sont reconnus automatiquement. L’outil y pose des panneaux de <span data-panneau></span> en restant à 50 cm environ des bords et des obstacles, sur les seules surfaces appropriées. La production compte <span data-pertes></span> de pertes (température, onduleur, câbles, salissures).</p>
+    <p>Les pans de toit sont reconnus automatiquement. L’outil y pose des panneaux de <span data-panneau></span> en restant à 30 cm des bords et des obstacles (50 cm sur un toit plat), sur les seules surfaces appropriées. Un rang peut être décalé pour en poser davantage. La production compte <span data-pertes></span> de pertes (température, onduleur, câbles, salissures).</p>
     <h3>Autoconsommation</h3>
-    <p>Production et consommation sont comparées heure par heure, sur trois journées types par mois (couverte, moyenne, claire). Le résultat est réduit de 10 % pour tenir compte des variations à l’intérieur de l’heure. Les profils de consommation sont des profils types, pas les vôtres.</p>
+    <p>Production et consommation sont comparées heure par heure, sur trois journées types par mois (couverte, moyenne, claire). Le résultat est réduit de 10 % pour tenir compte des variations à l’intérieur de l’heure. Les profils de consommation sont des profils types, pas les vôtres. Une voiture électrique compte pour 20 kWh aux 100 km, pertes de recharge comprises, répartis également entre les jours.</p>
     <h3>Budget</h3>
     <p data-eco></p>
     <h3>Limites</h3>

@@ -1,6 +1,6 @@
 import * as maplibre from "./vendor/maplibre-gl.mjs";
 import {
-  bilan, chauffeEau, conseiller, consommation, panManuel, panneaux, productionPan, rentabilite, repartir, somme,
+  VOITURE_KWH_KM, bilan, chauffeEau, conseiller, consommation, panManuel, panneaux, productionPan, rentabilite, repartir, somme,
 } from "./simulateur.js";
 
 const $ = (s) => document.querySelector(s);
@@ -398,6 +398,13 @@ const ACTIVITES = new Set(["Commercial et services", "Industriel", "Agricole", "
 const ORIENTATIONS = ["Nord", "Nord-est", "Est", "Sud-est", "Sud", "Sud-ouest", "Ouest", "Nord-ouest"];
 const orientation = (a) => ORIENTATIONS[Math.round(a / 45) % 8];
 
+/** Orientation d'un pan ; les degrés s'affichent au survol, au clavier ou au toucher. */
+function celluleOrientation(p) {
+  const avecBulle = (texte, bulle) => `<span class="orientation" tabindex="0">${texte}<span class="bulle" role="tooltip">${bulle}</span></span>`;
+  if (p.p < 6) return p.t === 2 ? avecBulle("Plat", `Panneaux tournés vers ${p.a}° (sud = 180°)`) : "Plat";
+  return avecBulle(`<svg aria-hidden="true" style="rotate:${p.a}deg"><use href="#i-fleche"/></svg>${orientation(p.a)}`, `${p.a}° (sud = 180°)`);
+}
+
 /** Milieu de l'emprise d'un bâtiment (ou du morceau présent dans la tuile). */
 function milieu(f) {
   const xy = f.geometry.coordinates.flat(f.geometry.type === "Polygon" ? 1 : 2);
@@ -444,6 +451,7 @@ function choisir(f, nombreVoulu, adresse) {
   const manuel = Boolean(toit.motif);
   $("#manuel").hidden = !manuel;
   $("#classes").hidden = manuel;
+  $("#reculs").hidden = manuel;
   if (manuel) {
     $("#verdict").textContent = `${PAS_DE_RESULTAT[toit.motif]} Vous pouvez le décrire vous-même.`;
     resumer("", "Toit non mesuré");
@@ -539,7 +547,7 @@ function brancherSimulateur() {
   $("#retour").addEventListener("click", quitter);
   $("#nombre").addEventListener("input", () => { toit.coutSaisi = null; simuler(); });
   $("#cout").addEventListener("input", (ev) => { toit.coutSaisi = ev.target.value === "" ? null : Math.max(0, Number(ev.target.value)); simuler(); });
-  for (const s of ["#kwh", "#eau", "#chauffage", "#presence", "#prix"]) $(s).addEventListener("input", () => conseilEtSimuler(Number($("#nombre").value)));
+  for (const s of ["#kwh", "#eau", "#chauffage", "#voiture", "#km", "#recharge", "#presence", "#prix"]) $(s).addEventListener("input", () => conseilEtSimuler(Number($("#nombre").value)));
   $("#personnes").addEventListener("input", thermique);
   $("#manuel").addEventListener("input", () => simulerManuel());
   $("#manuel").addEventListener("submit", (ev) => ev.preventDefault());
@@ -585,6 +593,8 @@ function lireSaisie() {
     presence: document.querySelector("[name=presence]:checked").value,
     chauffage: $("#chauffage").checked,
     eau: $("#eau").value,
+    voiture: $("#voiture").checked
+      ? { km: Math.min(Math.max(Number($("#km").value) || 0, 0), 100000), recharge: $("#recharge").value } : null,
   };
 }
 
@@ -592,7 +602,11 @@ const hypotheses = () => ({ ...eco, prix_kwh: Math.max(Number($("#prix").value) 
 
 /** Recalcule la taille conseillée ; `n` conserve le choix en cours s'il est donné. */
 function conseilEtSimuler(n) {
-  toit.conso = consommation(lireSaisie());
+  const saisie = lireSaisie();
+  toit.voiture = saisie.voiture;
+  toit.conso = consommation(saisie);
+  toit.consoSansVoiture = consommation({ ...saisie, voiture: null });
+  $("#details-voiture").hidden = $("#hors-voiture").hidden = !saisie.voiture;
   toit.conseil = conseiller(toit.pans, toit.productions, toit.conso, territoire.panneau.wc, hypotheses());
   $("#nombre").value = n || toit.conseil;
   simuler();
@@ -628,7 +642,7 @@ function simuler() {
   ]);
   $("#rendement").textContent = `Rendement moyen : ${nombre(r.production / kwc)} kWh par an et par kWc installé.`;
   $("#pans tbody").innerHTML = toit.pans.map((p, i) => `<tr class="${repartition[i] ? "" : "inutilise"}">
-    <td>${p.p < 6 ? "Plat" : `<svg aria-hidden="true" style="rotate:${p.a}deg"><use href="#i-fleche"/></svg>${orientation(p.a)}`}</td><td>${p.p}°</td><td>${nombre(p.s)} m²</td><td>${nombre(somme(p.m))}</td>
+    <td>${celluleOrientation(p)}</td><td>${p.p}°</td><td>${nombre(p.s)} m²</td><td>${nombre(somme(p.m))}</td>
     <td>${repartition[i]} sur ${p.n}</td></tr>`).join("");
 
   chiffres("#chiffres", [
@@ -636,6 +650,14 @@ function simuler() {
     [`${nombre((100 * r.autoconsomme) / r.consommation)} %`, "", "de votre consommation couverte"],
   ]);
   graphique(r.mois);
+  if (toit.voiture) {
+    const { autoconsomme } = bilan(toit.productions, repartition, toit.consoSansVoiture, wc);
+    const solaire = r.autoconsomme - autoconsomme;
+    $("#effet-voiture").textContent = `La recharge ajoute ${nombre(arrondi(toit.voiture.km * VOITURE_KWH_KM, 10))} kWh par an. `
+      + (solaire < 100 ? "À ces heures-là, elle ne profite presque pas des panneaux et ne change donc pas leur rentabilité."
+        : `Elle utilise ${nombre(arrondi(solaire, 10))} kWh solaires qui auraient été injectés, soit ${euros(arrondi(solaire * h.prix_kwh, 10))} d’achats évités la 1re année.`)
+      + (toit.voiture.recharge === "jour" ? " Cela suppose une voiture présente chez vous en journée, et une recharge lente ou qui suit le soleil." : "");
+  }
 
   chiffres("#budget", [
     [euros(arrondi(e.cout, 100)), "", "de coût estimé, pose comprise"],
@@ -657,7 +679,7 @@ function thermique() {
   const personnes = Math.min(Math.max(Math.round(Number($("#personnes").value)) || 1, 1), 12);
   if (!pan) { $("#thermique").textContent = "Aucun pan incliné ne convient ici ; sur un toit plat, un châssis incliné est possible."; return; }
   const r = chauffeEau(pan, personnes, toit.zone.climat.temperature);
-  $("#thermique").textContent = `Avec ${nombre(r.surface)} m² de capteurs sur le pan orienté ${orientation(pan.a).toLowerCase()}, `
+  $("#thermique").textContent = `Avec ${nombre(r.surface)} m² de capteurs sur le pan orienté ${orientation(pan.a).toLowerCase()} (${pan.a}°), `
     + `le soleil couvrirait environ ${nombre(r.couverture * 100)} % des besoins d’eau chaude, soit ${nombre(arrondi(r.solaire, 10))} kWh par an.`;
 }
 

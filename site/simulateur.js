@@ -7,6 +7,8 @@ const DECALAGE_HORAIRE = [1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 1, 1];
 // La consommation varie à l'échelle de la minute, le calcul est horaire : sans correction,
 // l'autoconsommation serait surestimée.
 export const SIMULTANEITE = 0.9;
+// Voiture électrique : 18 kWh aux 100 km environ, plus 10 % de pertes de recharge
+export const VOITURE_KWH_KM = 0.2;
 
 const rad = Math.PI / 180;
 export const somme = (t) => t.reduce((a, b) => a + b, 0);
@@ -84,15 +86,22 @@ const JOURNEES = {
   chauffage: [3.5, 3.5, 3.5, 3.5, 4, 5, 6, 5.5, 4.5, 4, 3.8, 3.6, 3.5, 3.3, 3.2, 3.3, 3.8, 4.8, 5.5, 5.5, 5.2, 4.8, 4.2, 3.8],
   eau_nuit: [18, 18, 14, 9, 5, 2, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 10, 20],
   eau_jour: [0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 8, 18, 22, 22, 16, 9, 3, 0, 0, 0, 0, 0, 0, 0],
+  voiture_nuit: [16, 16, 16, 14, 10, 6, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 6, 14],
+  voiture_soir: [2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 16, 22, 22, 17, 11, 6],
+  voiture_jour: [0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 11, 16, 18, 18, 16, 11, 6, 0, 0, 0, 0, 0, 0, 0],
 };
 const MOIS_BASE = [1.14, 1.1, 1.03, 0.97, 0.93, 0.9, 0.9, 0.88, 0.95, 1, 1.07, 1.13];
 const MOIS_CHAUFFAGE = [0.19, 0.16, 0.13, 0.08, 0.03, 0, 0, 0, 0.01, 0.07, 0.14, 0.19];
 const MOIS_EAU = [1.12, 1.12, 1.08, 1.03, 0.98, 0.92, 0.87, 0.85, 0.92, 1, 1.05, 1.1];
+const MOIS_VOITURE = [1.15, 1.12, 1.05, 0.98, 0.93, 0.9, 0.92, 0.92, 0.93, 0.98, 1.06, 1.13]; // le froid consomme
 
 const normer = (t) => { const s = somme(t); return t.map((v) => v / s); };
 
-/** Consommation [mois][heure légale] en kWh, pour un total annuel donné. */
-export function consommation({ kwh, presence, chauffage, eau }) {
+/**
+ * Consommation [mois][heure légale] en kWh, pour un total annuel `kwh`.
+ * `voiture` ({ km, recharge: "nuit" | "soir" | "jour" }) s'ajoute à ce total.
+ */
+export function consommation({ kwh, presence, chauffage, eau, voiture = null }) {
   // Part de chaque usage : ordres de grandeur d'un logement français tout électrique
   const partEau = eau === "non" ? 0 : Math.min(2000 / Math.max(kwh, 1), chauffage ? 0.18 : 0.4);
   const partChauffage = chauffage ? 0.55 : 0;
@@ -102,9 +111,12 @@ export function consommation({ kwh, presence, chauffage, eau }) {
   const cumulus = normer(JOURNEES[eau === "jour" ? "eau_jour" : "eau_nuit"]);
   const mBase = normer(MOIS_BASE.map((v, m) => v * JOURS[m]));
   const mEau = normer(MOIS_EAU.map((v, m) => v * JOURS[m]));
-  return JOURS.map((jours, m) => base.map((_, h) => (kwh / jours) * (
+  const recharge = normer(JOURNEES[`voiture_${voiture?.recharge ?? "nuit"}`]);
+  const mVoiture = normer(MOIS_VOITURE.map((v, m) => v * JOURS[m]));
+  const kwhVoiture = voiture ? voiture.km * VOITURE_KWH_KM : 0;
+  return JOURS.map((jours, m) => base.map((_, h) => (kwh * (
     partBase * mBase[m] * base[h] + partChauffage * MOIS_CHAUFFAGE[m] * chauf[h] + partEau * mEau[m] * cumulus[h]
-  )));
+  ) + kwhVoiture * mVoiture[m] * recharge[h]) / jours));
 }
 
 /** Répartit `n` panneaux sur les pans, du plus ensoleillé au moins ensoleillé. */
