@@ -108,18 +108,49 @@ def _vecteurs(azimut_grille: float, contraction: float):
     return np.cos(a), -np.sin(a), np.sin(a) * contraction, np.cos(a) * contraction
 
 
-def _calepiner(ctx: Contexte, lieu: Commune, geo, dans_pan, irr, pente, azimut):
+def _en_rangs(rangs: list[int], colonnes: list[float]) -> list[list]:
+    """Regroupe des panneaux triés en files [rang, première colonne, nombre].
+
+    Une colonne est entière quand elle suit l'alignement du pan, fractionnaire sinon.
+    """
+    files = []
+    for kv, ku in zip(rangs, colonnes):
+        if files and files[-1][0] == kv and abs(files[-1][1] + files[-1][2] - ku) < 0.01:
+            files[-1][2] += 1
+        else:
+            files.append([kv, ku, 1])
+
+    par_rang: dict[int, list] = {}
+    for f in files:
+        par_rang.setdefault(f[0], []).append(f)
+
+    def isole(kv, ku, n):
+        """Un panneau seul n'a pas d'intérêt : il doit toucher un rang voisin sur la moitié de sa largeur."""
+        return n == 1 and not any(min(ku + 1, debut + m) - max(ku, debut) >= 0.5
+                                  for d in (-1, 1) for _, debut, m in par_rang.get(kv + d, []))
+
+    # Arrondi au centimètre ; un entier s'écrit plus court dans les tuiles
+    return [[kv, int(r) if (r := round(ku, 2)).is_integer() else r, n]
+            for kv, ku, n in files if not isole(kv, ku, n)]
+
+
+def _calepiner(ctx: Contexte, lieu: Commune, geo, dans_pan, irr, z, plan, pente, azimut):
     """Pose les panneaux sur un pan. Renvoie un dict, ou None si rien ne tient."""
     p = ctx.p
-    # Un pixel (50 cm) de recul par rapport aux bords et aux obstacles
-    m = np.pad(dans_pan, 1)
-    utile = m[1:-1, 1:-1] & m[:-2, 1:-1] & m[2:, 1:-1] & m[1:-1, :-2] & m[1:-1, 2:]
-    if not utile.any():
-        return None
-    ii, jj = np.nonzero(utile)
-    i_ref, j_ref = float(ii.mean()), float(jj.mean())
+    # On ne garde que le pan et un pixel de marge ; le plan est ramené au nouveau coin
+    ii, jj = np.nonzero(dans_pan)
+    i0, j0 = ii.min() - 1, jj.min() - 1
+
+    def decoupe(t, vide):
+        return np.pad(t, 1, constant_values=vide)[i0 + 1:ii.max() + 3, j0 + 1:jj.max() + 3]
+
+    a, b, c = plan
+    pan, irr = noyaux.boucher_trous(decoupe(dans_pan, False), decoupe(irr, 0), decoupe(z, -9999.0),
+                                    a, b, c + (a * j0 - b * i0) * PAS, p.bosse_max_m)
+    i_ref, j_ref = float(ii.mean() - i0), float(jj.mean() - j0)
     jeu = 0.02
     plat = pente < p.pente_plate_deg
+    utile = noyaux.zone_utile(pan, p.recul_toit_plat_m if plat else p.recul_m)
     if plat:
         azimut = _axe_principal(geo)
         facteur = (plan_degage(lieu.climat, p.inclinaison_toit_plat_deg, azimut + lieu.convergence, p.albedo)
@@ -137,22 +168,14 @@ def _calepiner(ctx: Contexte, lieu: Commune, geo, dans_pan, irr, pente, azimut):
     meilleur = None
     for pose, lu, lv, pas_v, contraction in essais:
         ux, uy, vx, vy = _vecteurs(azimut, contraction)
-        n, du, dv, cases = noyaux.placer_panneaux(
-            utile, irr * float(facteur.mean()), i_ref, j_ref, ux, uy, vx, vy, lu, lv, pas_v, seuil)
-        # Un panneau isolé n'a pas d'intérêt : il faut au moins un voisin
-        occupees = set(map(tuple, cases.tolist()))
-        cases = [(v, u) for v, u in cases.tolist()  # triées par rang puis par colonne
-                 if occupees & {(v, u - 1), (v, u + 1), (v - 1, u), (v + 1, u)}]
-        n = len(cases)
+        du, dv, rangs, colonnes = noyaux.placer_panneaux(
+            utile, pan, irr * float(facteur.mean()), i_ref, j_ref, ux, uy, vx, vy, lu, lv, pas_v, seuil)
+        files = _en_rangs(rangs.tolist(), colonnes.tolist())
+        n = sum(f[2] for f in files)
         if n and (meilleur is None or n > meilleur["n"]):
-            rangs = []
-            for kv, ku in cases:
-                if rangs and rangs[-1][0] == kv and rangs[-1][1] + rangs[-1][2] == ku:
-                    rangs[-1][2] += 1
-                else:
-                    rangs.append([kv, ku, 1])
             dx, dy = du * ux + dv * vx, du * uy + dv * vy
-            meilleur = {"n": n, "pose": pose, "rangs": rangs, "origine": (i_ref - dy / PAS, j_ref + dx / PAS)}
+            meilleur = {"n": n, "pose": pose, "rangs": files,
+                        "origine": (i_ref + i0 - dy / PAS, j_ref + j0 + dx / PAS)}
     if meilleur:
         meilleur |= {"azimut": azimut, "facteur": facteur}
     return meilleur
@@ -243,7 +266,7 @@ def traiter_dalle(ctx: Contexte, kx: int, ky: int) -> tuple[list[dict], dict[str
         irr = np.zeros(masque.shape, np.float32)
         irr[ii, jj] = annuel
         pans, classes = [], np.zeros(3)
-        for k, (pa, pb, _) in enumerate(plans, 1):
+        for k, (pa, pb, pc) in enumerate(plans, 1):
             px = e == k
             if not px.any():
                 continue
@@ -251,7 +274,7 @@ def traiter_dalle(ctx: Contexte, kx: int, ky: int) -> tuple[list[dict], dict[str
             aire = PAS**2 / np.cos(np.radians(pente))
             classes += np.bincount(2 - np.digitize(annuel[px], seuils), minlength=3) * aire
             azimut = float(np.degrees(np.arctan2(-pa, -pb))) % 360
-            pose = _calepiner(ctx, lieu, b["geo"], etiq == k, irr, pente, azimut)
+            pose = _calepiner(ctx, lieu, b["geo"], etiq == k, irr, zf, (pa, pb, pc), pente, azimut)
             mois = mensuel[px].mean(0)
             pan = {"s": round(float(px.sum() * aire), 1), "p": round(pente),
                    "a": round((azimut + lieu.convergence) % 360) % 360,

@@ -6,8 +6,10 @@ from http.server import ThreadingHTTPServer
 
 import numpy as np
 import pytest
+import shapely
+import shapely.affinity
 
-from cadastre_solaire import noyaux, serveur, soleil, tuiles
+from cadastre_solaire import calcul, noyaux, serveur, soleil, tuiles
 from cadastre_solaire.noyaux import PAS
 
 LAT, LON = 45.7, 5.9
@@ -153,16 +155,98 @@ def test_debord_de_toit_recupere():
     assert (etiq[29:31, 8:32] > 0).mean() > 0.9
 
 
+LU, LV = 1.154, 1.782  # panneau en portrait, jeu compris
+
+
+def pan_plat(contour, irr=1500.0):
+    """Masque des pixels dont le centre est dans un polygone (mètres, y vers le nord)."""
+    x, y = np.meshgrid(np.arange(80) * PAS, -np.arange(80) * PAS)
+    return shapely.contains_xy(contour, x, y), np.full(x.shape, irr, "f4")
+
+
+def poser(pan, irr, azimut=180.0, recul=0.3, seuil=1000.0):
+    """Coins de chaque panneau, en mètres."""
+    ux, uy, vx, vy = calcul._vecteurs(azimut, 1.0)
+    du, dv, rangs, colonnes = noyaux.placer_panneaux(noyaux.zone_utile(pan, recul), pan, irr, 0.0, 0.0,
+                                                     ux, uy, vx, vy, LU, LV, LV, seuil)
+    coins = []
+    for kv, ku in zip(rangs, colonnes):
+        u, v = du + ku * LU, dv + kv * LV
+        coins.append([(a * ux + b * vx, a * uy + b * vy)
+                      for a, b in ((u, v), (u + LU, v), (u + LU, v + LV), (u, v + LV))])
+    return [shapely.Polygon(c) for c in coins]
+
+
+def verifier(panneaux, contour, recul=0.3):
+    """Aucun panneau ne déborde ni n'en recouvre un autre, à la finesse du relevé près."""
+    interieur = contour.buffer(-recul + 0.2)
+    assert all(interieur.covers(q) for q in panneaux)
+    assert shapely.union_all(panneaux).area == pytest.approx(len(panneaux) * LU * LV, rel=0.02)
+
+
+RECTANGLE = shapely.box(4.75, -16.75, 24.75, -10.75)  # 20 × 6 m
+
+
 def test_calepinage_rectangle():
-    utile = np.zeros((40, 60), bool)
-    utile[10:22, 10:50] = True  # 20 m × 6 m
-    n, _, _, cases = noyaux.placer_panneaux(utile, np.full(utile.shape, 1500.0, "f4"), 16.0, 30.0,
-                                            1.0, 0.0, 0.0, 1.0, 1.154, 1.782, 1.782, 1000.0)
-    assert 16 * 3 <= n <= 17 * 3
-    assert len(cases) == n
-    aucun, *_ = noyaux.placer_panneaux(utile, np.full(utile.shape, 900.0, "f4"), 16.0, 30.0,
-                                       1.0, 0.0, 0.0, 1.0, 1.154, 1.782, 1.782, 1000.0)
-    assert aucun == 0
+    pan, irr = pan_plat(RECTANGLE)
+    panneaux = poser(pan, irr)
+    assert len(panneaux) == 48  # 19,4 × 5,4 m utiles : 3 rangs de 16
+    verifier(panneaux, RECTANGLE)
+    assert len({round(q.bounds[0], 2) for q in panneaux}) == 16, "les colonnes sont alignées"
+    assert not poser(pan, irr * 0.6), "trop peu de soleil"
+
+
+@pytest.mark.parametrize("angle", [20, 33, 45])
+def test_calepinage_toit_en_biais(angle):
+    """Un toit tourné par rapport à la grille du relevé ne doit pas perdre de rangs."""
+    contour = shapely.affinity.rotate(RECTANGLE, -angle)
+    panneaux = poser(*pan_plat(contour), azimut=180.0 + angle)
+    assert len(panneaux) >= 32
+    verifier(panneaux, contour)
+    # Avec un peu plus de place, le troisième rang entre à coup sûr
+    contour = shapely.affinity.rotate(RECTANGLE.buffer(0.2, join_style="mitre"), -angle)
+    assert len(poser(*pan_plat(contour), azimut=180.0 + angle)) >= 45
+
+
+def test_calepinage_triangle():
+    """Sur une croupe, chaque rang se décale pour profiter de sa propre largeur."""
+    contour = shapely.Polygon([(5, -20), (20, -20), (12.5, -10)])
+    panneaux = poser(*pan_plat(contour))
+    verifier(panneaux, contour)
+    par_rang = {}
+    for q in panneaux:
+        par_rang.setdefault(round(q.bounds[1], 1), []).append(q)
+    for bas, rang in par_rang.items():
+        largeur = 15 * (1 - (bas + LV + 20) / 10) - 2 * 0.3 / np.sin(np.arctan2(10, 7.5))
+        assert len(rang) >= int((largeur - 0.3) / LU)
+
+
+def test_bosse_isolee_ou_cheminee():
+    pan, irr = pan_plat(RECTANGLE)
+    z = np.zeros(pan.shape)
+    complet = len(poser(pan, irr))
+    i, j = 27, 30  # au milieu du pan
+    pan[i, j], irr[i, j] = False, 0
+    assert len(poser(pan, irr)) < complet
+    z[i, j] = 0.18  # une tuile ou un crochet
+    bouche, irr_bouchee = noyaux.boucher_trous(pan, irr, z, 0.0, 0.0, 0.0, 0.3)
+    assert bouche[i, j] and irr_bouchee[i, j] == pytest.approx(1500) and not pan[i, j]
+    assert len(poser(bouche, irr_bouchee)) == complet
+    z[i, j] = 1.0  # une cheminée
+    bouche, _ = noyaux.boucher_trous(pan, irr, z, 0.0, 0.0, 0.0, 0.3)
+    assert not bouche[i, j]
+    trou = shapely.box((j - 0.5) * PAS, -(i + 0.5) * PAS, (j + 0.5) * PAS, -(i - 0.5) * PAS)
+    assert not any(q.intersects(trou) for q in poser(bouche, irr))
+    # Le bord du pan ne s'étend pas, même si le sol voisin est dans son plan
+    np.testing.assert_array_equal(noyaux.boucher_trous(*pan_plat(RECTANGLE), z * 0, 0.0, 0.0, 0.0, 0.3)[0],
+                                  pan_plat(RECTANGLE)[0])
+
+
+def test_regroupement_en_files():
+    # Un rang complet, un rang décalé après un obstacle, un panneau accroché par un coin, un autre seul au loin
+    files = calcul._en_rangs([0, 0, 0, 1, 1, 1, 2, 4], [0.0, 1.0, 2.0, 0.0, 1.4567, 2.4567, 3.2, 5.0])
+    assert files == [[0, 0, 3], [1, 0, 1], [1, 1.46, 2]]
+    assert all(isinstance(f[1], int) for f in files[:2])
 
 
 # --- Publication -------------------------------------------------------------

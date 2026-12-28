@@ -10,6 +10,8 @@ import numpy as np
 from numba import njit
 
 PAS = 0.5
+FIN = 4  # sous-pixels par pixel, pour mesurer les reculs
+MAILLE = 0.1  # finesse du calepinage, en mètres
 RAYON_TERRE = 6_371_000.0
 
 
@@ -360,54 +362,194 @@ def segmenter(z, masque, large, tours, local, qualite, taille_min):
 
 
 @njit(cache=True)
-def placer_panneaux(utile, irr, i_ref, j_ref, ux, uy, vx, vy, lu, lv, pas_v, seuil):
-    """Calepinage : cherche la grille régulière qui pose le plus de panneaux dans `utile`.
+def boucher_trous(pan, irr, z, a, b, c, tolerance):
+    """Rend au pan ses pixels isolés qui dépassent à peine de son plan : tuile, crochet, bruit de mesure.
+
+    Un pixel est repris si cinq voisins sur huit sont dans le pan ; il reçoit leur irradiation moyenne.
+    Les vrais obstacles (cheminée, lucarne) s'écartent plus du plan. Renvoie (pan, irradiation).
+    """
+    nl, nc = pan.shape
+    pan, irr = pan.copy(), irr.copy()
+    for _ in range(2):
+        avant = pan.copy()
+        for i in range(1, nl - 1):
+            for j in range(1, nc - 1):
+                if avant[i, j] or abs(z[i, j] - (a * j * PAS - b * i * PAS + c)) > tolerance:
+                    continue
+                n, somme = 0, 0.0
+                for di in (-1, 0, 1):
+                    for dj in (-1, 0, 1):
+                        if avant[i + di, j + dj]:
+                            n += 1
+                            somme += irr[i + di, j + dj]
+                if n >= 5:
+                    pan[i, j] = True
+                    irr[i, j] = somme / n
+    return pan, irr
+
+
+@njit(cache=True)
+def zone_utile(pan, recul):
+    """Points à `recul` mètres au moins du bord du pan et de ses trous, sur une grille `FIN` fois plus fine.
+
+    Le contour est d'abord lissé : en escalier, il coûterait jusqu'à un pixel de trop sur un toit en biais.
+    """
+    nl, nc = pan.shape
+    ml, mc = nl * FIN, nc * FIN
+    dedans = np.zeros((ml, mc), np.bool_)
+    for k in range(ml):
+        y = (k + 0.5) / FIN - 0.5
+        i = int(np.floor(y))
+        for m in range(mc):
+            x = (m + 0.5) / FIN - 0.5
+            j = int(np.floor(x))
+            part = 0.0
+            for u, pu in ((i, 1 - y + i), (i + 1, y - i)):
+                for v, pv in ((j, 1 - x + j), (j + 1, x - j)):
+                    if 0 <= u < nl and 0 <= v < nc and pan[u, v]:
+                        part += pu * pv
+            dedans[k, m] = part >= 0.5
+    utile = dedans.copy()
+    rayon = recul * FIN / PAS
+    r = int(np.ceil(rayon))
+    for k in range(ml):
+        for m in range(mc):
+            if dedans[k, m]:
+                continue
+            for dk, dm in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+                if 0 <= k + dk < ml and 0 <= m + dm < mc and dedans[k + dk, m + dm]:
+                    break
+            else:
+                continue  # loin du contour : rien à effacer
+            for u in range(max(k - r, 0), min(k + r + 1, ml)):
+                for v in range(max(m - r, 0), min(m + r + 1, mc)):
+                    if (u - k) ** 2 + (v - m) ** 2 <= rayon * rayon:
+                        utile[u, v] = False
+    return utile
+
+
+@njit(cache=True)
+def _departs(bloque, total, nombre, haut, bas, large, seuil, bon):
+    """Marque les colonnes où un panneau peut commencer, pour un rang allant de `haut` à `bas`."""
+    bon[:] = False
+    suite, somme, n = 0, 0.0, 0
+    for a in range(len(bon)):
+        suite = suite + 1 if bloque[bas, a] == bloque[haut, a] else 0
+        somme += total[bas, a] - total[haut, a]
+        n += nombre[bas, a] - nombre[haut, a]
+        if a >= large:
+            somme -= total[bas, a - large] - total[haut, a - large]
+            n -= nombre[bas, a - large] - nombre[haut, a - large]
+        if suite >= large and n and somme / n >= seuil:
+            bon[a - large + 1] = True
+
+
+@njit(cache=True)
+def _remplir(bon, pas, depart, glisser, sortie):
+    """Pose un rang de gauche à droite ; `glisser` autorise à se décaler après un obstacle."""
+    n, u = 0, float(depart)
+    while True:
+        a = int(np.round(u))
+        if a >= len(bon):
+            return n
+        if bon[a]:
+            sortie[n] = u
+            n += 1
+            u += pas
+        elif glisser:
+            u = a + 1.0
+        else:
+            u += pas
+
+
+@njit(cache=True)
+def placer_panneaux(utile, pan, irr, i_ref, j_ref, ux, uy, vx, vy, lu, lv, pas_v, seuil):
+    """Calepinage : cherche les rangs qui posent le plus de panneaux dans `utile` (voir `zone_utile`).
 
     (ux, uy) est la direction horizontale du pan, (vx, vy) celle de la pente, toutes deux mesurées
-    au sol en mètres par mètre de panneau. Renvoie (nombre, décalages, cases occupées).
+    au sol en mètres par mètre de panneau. Les colonnes sont alignées d'un rang à l'autre, sauf quand
+    décaler un rang permet d'y poser plus de panneaux (toit en triangle, cheminée).
+    Renvoie (décalages, rang de chaque panneau, colonne de chaque panneau, éventuellement fractionnaire).
     """
-    nl, nc = utile.shape
-    # Étendue du pan dans le repère (u, v)
+    nl, nc = pan.shape
+    ml, mc = utile.shape
     norme_v = vx * vx + vy * vy
+    # Étendue de la zone utile dans le repère (u, v)
     u0 = v0 = 1e9
     u1 = v1 = -1e9
-    for i in range(nl):
-        for j in range(nc):
-            if utile[i, j]:
-                x, y = (j - j_ref) * PAS, (i_ref - i) * PAS
+    for k in range(ml):
+        for m in range(mc):
+            if utile[k, m]:
+                x, y = ((m + 0.5) / FIN - 0.5 - j_ref) * PAS, (i_ref - (k + 0.5) / FIN + 0.5) * PAS
                 u, v = x * ux + y * uy, (x * vx + y * vy) / norme_v
                 u0, u1 = min(u0, u), max(u1, u)
                 v0, v1 = min(v0, v), max(v1, v)
-    mieux, cases_mieux = 0, np.zeros((0, 2), np.int32)
-    du = dv = 0.0
+    rien = (0.0, 0.0, np.zeros(0, np.int64), np.zeros(0))
     if u1 < u0:
-        return mieux, du, dv, cases_mieux
-    nu, nv = int((u1 - u0) / lu) + 2, int((v1 - v0) / pas_v) + 2
-    pu, pv = int(lu / 0.35) + 1, int(lv / 0.35) + 1
-    cases = np.zeros((nu * nv, 2), np.int32)
-    for eu in range(5):
-        for ev in range(5):
-            ou, ov = u0 - lu * eu / 5, v0 - pas_v * ev / 5
-            n = 0
-            for kv in range(nv):
-                for ku in range(nu):
-                    somme, libre = 0.0, True
-                    for a in range(pu + 1):
-                        for b in range(pv + 1):
-                            u = ou + ku * lu + lu * a / pu
-                            v = ov + kv * pas_v + lv * b / pv
-                            j = int(np.round(j_ref + (u * ux + v * vx) / PAS))
-                            i = int(np.round(i_ref - (u * uy + v * vy) / PAS))
-                            if i < 0 or j < 0 or i >= nl or j >= nc or not utile[i, j]:
-                                libre = False
-                                break
-                            somme += irr[i, j]
-                        if not libre:
-                            break
-                    if libre and somme / ((pu + 1) * (pv + 1)) >= seuil:
-                        cases[n] = (kv, ku)
-                        n += 1
-            if n > mieux:
-                mieux, du, dv = n, ou, ov
-                cases_mieux = cases[:n].copy()
-    return mieux, du, dv, cases_mieux
+        return rien
+
+    # Le pan redressé, un point tous les 10 cm, en sommes cumulées le long de la pente
+    nu, nv = int((u1 - u0) / MAILLE) + 2, int((v1 - v0) / MAILLE) + 2
+    bloque = np.zeros((nv + 1, nu), np.int32)
+    total = np.zeros((nv + 1, nu))
+    nombre = np.zeros((nv + 1, nu), np.int32)
+    for b in range(nv):
+        for a in range(nu):
+            u, v = u0 + a * MAILLE, v0 + b * MAILLE
+            i, j = i_ref - (u * uy + v * vy) / PAS, j_ref + (u * ux + v * vx) / PAS
+            k, m = int(np.floor((i + 0.5) * FIN)), int(np.floor((j + 0.5) * FIN))
+            libre = 0 <= k < ml and 0 <= m < mc and utile[k, m]
+            bloque[b + 1, a] = bloque[b, a] + (not libre)
+            i, j = int(np.round(i)), int(np.round(j))
+            compte = 0 <= i < nl and 0 <= j < nc and pan[i, j]
+            total[b + 1, a] = total[b, a] + (irr[i, j] if compte else 0.0)
+            nombre[b + 1, a] = nombre[b, a] + compte
+
+    haut, large = int(np.ceil(lv / MAILLE - 1e-9)), int(np.ceil(lu / MAILLE - 1e-9))
+    pas, rangee = lu / MAILLE, pas_v / MAILLE
+    if haut > nv or large > nu:
+        return rien
+    bon = np.zeros(nu, np.bool_)
+    rang = np.zeros(int(nu / pas) + 2)
+
+    # 1. Position des rangs : celle qui pose le plus de panneaux ; à égalité, celle du milieu
+    essais = np.zeros(int(np.ceil(rangee)), np.int64)
+    for e in range(len(essais)):
+        b = float(e)
+        while int(np.round(b)) + haut <= nv:
+            _departs(bloque, total, nombre, int(np.round(b)), int(np.round(b)) + haut, large, seuil, bon)
+            essais[e] += _remplir(bon, pas, 0.0, True, rang)
+            b += rangee
+    if not essais.max():
+        return rien
+    ex_aequo = np.flatnonzero(essais == essais.max())
+    depart_v = int(ex_aequo[len(ex_aequo) // 2])
+
+    # 2. Alignement des colonnes : celui qui convient au plus de panneaux sans en perdre
+    tops = []
+    b = float(depart_v)
+    while int(np.round(b)) + haut <= nv:
+        tops.append(int(np.round(b)))
+        b += rangee
+    accord = np.zeros(int(np.ceil(pas)), np.int64)
+    for top in tops:
+        _departs(bloque, total, nombre, top, top + haut, large, seuil, bon)
+        n = _remplir(bon, pas, 0.0, True, rang)
+        for e in range(len(accord)):
+            if _remplir(bon, pas, float(e), False, rang) == n:
+                accord[e] += n
+    ex_aequo = np.flatnonzero(accord == accord.max())
+    depart_u = int(ex_aequo[len(ex_aequo) // 2])
+
+    # 3. Pose
+    rangs, colonnes = np.zeros(essais.max(), np.int64), np.zeros(essais.max())
+    fait = 0
+    for kv in range(len(tops)):
+        _departs(bloque, total, nombre, tops[kv], tops[kv] + haut, large, seuil, bon)
+        n = _remplir(bon, pas, 0.0, True, rang)
+        if _remplir(bon, pas, float(depart_u), False, rang) < n:
+            _remplir(bon, pas, 0.0, True, rang)
+        rangs[fait:fait + n] = kv
+        colonnes[fait:fait + n] = (rang[:n] - depart_u) / pas
+        fait += n
+    return u0 + depart_u * MAILLE, v0 + depart_v * MAILLE, rangs, colonnes

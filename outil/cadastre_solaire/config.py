@@ -38,6 +38,9 @@ class Parametres:
     ratio_performance: float = 0.80  # onduleur, câbles, température, salissures
     inclinaison_toit_plat_deg: float = 10.0
     pas_rangee_toit_plat_m: float = 1.75
+    recul_m: float = 0.3  # distance aux bords et aux obstacles, toit incliné
+    recul_toit_plat_m: float = 0.5  # il faut pouvoir y circuler
+    bosse_max_m: float = 0.3  # un point isolé qui dépasse moins que cela n'est pas un obstacle
 
     # Classes, en part de l'irradiation du meilleur plan possible sans aucune ombre
     seuil_tres_approprie: float = 0.80

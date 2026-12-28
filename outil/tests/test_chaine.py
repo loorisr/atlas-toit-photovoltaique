@@ -67,8 +67,8 @@ def test_maison(dalle):
     # Toit réel, débords compris : 15,2 × 11,2 m au sol
     assert maison["surface"] == pytest.approx(15.2 * 11.2 / np.cos(np.radians(30)), rel=0.08)
     assert sum(sud["m"]) == pytest.approx(ctx.optimum, rel=0.03) and sum(sud["m"]) > 1.3 * sum(nord["m"])
-    # Un pan de 15,2 × 6,5 m moins les reculs : trois rangées de sept en paysage au moins
-    assert 21 <= sud["n"] <= 33 and sud["n"] == sum(r[2] for r in sud["r"])
+    # Un pan de 15,2 × 6,5 m moins 30 cm de recul : au plus cinq rangées de huit en paysage
+    assert 35 <= sud["n"] <= 40 and sud["n"] == sum(r[2] for r in sud["r"])
     assert len(raster["v"]) == pytest.approx(15.2 * 11.2 * 4, rel=0.08)
 
 
