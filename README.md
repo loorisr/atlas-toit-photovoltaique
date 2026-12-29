@@ -18,6 +18,8 @@ données ouvertes ──► outil (hors ligne) ──► potentiel-*.pmtiles   i
 [PMTiles](https://docs.protomaps.com/pmtiles/) range toutes les tuiles d'une carte dans un seul fichier, lu par morceaux grâce aux requêtes HTTP `Range`. C'est ce qui permet de se passer de serveur.
 Les grands territoires sont répartis en plusieurs archives de 45 Mo au plus, car GitHub refuse les fichiers de plus de 100 Mo.
 
+Le site en ligne est réparti entre deux hébergements : GitHub Pages pour la page, un espace de stockage Scaleway pour les données (voir *Mettre en ligne*).
+
 ## Voir le site
 
 ```bash
@@ -27,7 +29,8 @@ pip install -e ".[dev]"
 cadastre-solaire servir          # http://localhost:8000
 ```
 
-`python -m http.server` ne convient pas : il ignore les requêtes `Range`.
+Les cartes viennent alors du même stockage que le site en ligne, qui n'autorise que ce port. Pour vos propres calculs, voir ci-dessous.
+`python -m http.server` ne convient pas pour lire des cartes locales : il ignore les requêtes `Range`.
 
 ## Calculer un territoire
 
@@ -48,6 +51,14 @@ cadastre-solaire tout territoires/savoie.toml
 
 La commande enchaîne `telecharger`, `calculer` et `publier`, qui existent aussi séparément. Tout est mis en cache dans `outil/cache/` : une étape interrompue reprend où elle en était.
 
+Le résultat arrive dans `site/data/`, que git ignore. Pour l'afficher, ajoutez une ligne à `site/territoires.json`, en premier pour qu'il s'ouvre par défaut :
+
+```json
+{ "slug": "savoie", "nom": "Savoie", "departements": ["73"], "donnees": "data/" }
+```
+
+`donnees` est l'adresse du dossier qui contient `territoire.json` et les archives. `departements` sert à la recherche d'adresse, qui ouvre d'elle-même le bon territoire.
+
 Mesuré avec 4 cœurs :
 
 | | Grand Lac | Savoie | Savoie et Haute-Savoie |
@@ -64,12 +75,15 @@ Mesuré avec 4 cœurs :
 
 (**) Calculé au fil de l'eau : chaque relevé laser a été effacé une fois sa dalle calculée, pour ne pas garder tout le cache. La commande `tout` conserve les relevés : la taille indiquée est une estimation.
 
-GitHub Pages limite un site à 1 Go : un territoire de trois ou quatre départements demandera un autre hébergement.
+Comptez environ 0,8 Ko publié par bâtiment.
 
 ## Mettre en ligne
 
 Le dossier `site/` se dépose tel quel sur n'importe quel hébergement qui accepte les requêtes `Range` (GitHub Pages, Netlify, Cloudflare, OVH, Nginx, Apache…).
 Pour GitHub Pages, activez *Settings → Pages → Source : GitHub Actions* ; le workflow `site.yml` publie alors à chaque changement sur `main`.
+
+GitHub Pages limite un site à 1 Go, d'où un stockage à part pour les données. Le nôtre est un espace Scaleway (`atlas-toit-photovoltaique`, région `fr-par`), rempli par le dépôt privé `atlas-toit-donnees` : à chaque envoi, un workflow y copie les fichiers. Tout stockage convient s'il accepte les requêtes `Range` et si ses règles CORS autorisent l'adresse du site et exposent l'en-tête `ETag`.
+
 Tant que Pages n'est pas activé, le workflow se limite aux tests. Après l'activation, lancez-le une fois à la main (*Actions → Site → Run workflow*).
 
 ## Entretenir
