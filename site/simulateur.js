@@ -29,23 +29,65 @@ export function soleil(jour, heureUtc, lat, lon) {
 }
 
 /**
+ * Hauteur de l'horizon (radians) vers un azimut (radians depuis le nord).
+ * L'outil l'écrit en texte : un caractère par direction depuis le nord, un degré par niveau, « # » pour zéro.
+ */
+export function hauteurHorizon(horizon, azimut) {
+  if (!horizon) return 0;
+  const n = horizon.length;
+  const tour = azimut / (2 * Math.PI);
+  const f = (tour - Math.floor(tour)) * n;
+  const k = Math.floor(f);
+  const h = (i) => horizon.charCodeAt(i % n) - 35;
+  return (h(k) * (1 - f + k) + h(k + 1) * (f - k)) * rad;
+}
+
+const POSITIONS = 4; // positions du soleil par heure : l'ombre arrive et repart en cours d'heure
+
+/** Part du rayonnement direct reçue par un plan (angles en radians), ombre de l'horizon comprise : [mois][heure UTC]. */
+function partDirecte(pente, azimut, horizon, { latitude, longitude }) {
+  return JOURS.map((_, m) => Array.from({ length: 24 }, (_, h) => {
+    let total = 0;
+    for (let k = 0; k < POSITIONS; k++) {
+      const s = soleil(MILIEU_MOIS[m], h + (k + 0.5) / POSITIONS, latitude, longitude);
+      if (s.sinH <= 0 || Math.asin(s.sinH) <= hauteurHorizon(horizon, s.azimut)) continue;
+      const cosI = Math.cos(pente) * s.sinH + Math.sin(pente) * Math.sqrt(1 - s.sinH ** 2) * Math.cos(s.azimut - azimut);
+      total += Math.max(cosI, 0);
+    }
+    return total / POSITIONS;
+  }));
+}
+
+/** Part du ciel vue par un plan (angles en radians) au-dessus de l'horizon. Même intégrale que l'outil. */
+function partDuCiel(pente, azimut, horizon) {
+  if (!horizon) return (1 + Math.cos(pente)) / 2;
+  const n = horizon.length;
+  let ciel = 0;
+  for (let k = 0; k < n; k++) {
+    const a = (2 * Math.PI * k) / n;
+    const face = Math.sin(pente) * Math.cos(a - azimut);
+    let h = hauteurHorizon(horizon, a);
+    if (face < 0) h = Math.max(h, Math.atan2(-face, Math.cos(pente))); // le plan se cache lui-même le ciel derrière lui
+    ciel += face * (Math.PI / 4 - h / 2 - Math.sin(2 * h) / 4) + (Math.cos(pente) * Math.cos(h) ** 2) / 2;
+  }
+  return (2 * ciel) / n;
+}
+
+/**
  * Production horaire d'un kWc posé sur un pan : [mois][type de jour][heure légale], en kWh.
- * La forme vient du climat et de l'orientation ; le total de chaque mois vient de l'outil,
- * qui a tenu compte des ombres.
+ * La forme vient du climat, de l'orientation et de l'horizon du pan (`h`, absent des anciens calculs) ;
+ * le total de chaque mois vient de l'outil, qui a suivi l'ombre point par point.
  */
 export function productionPan(pan, territoire) {
-  const { climat, latitude, longitude, ratio_performance: pr, panneau } = territoire;
+  const { climat, ratio_performance: pr, panneau } = territoire;
   const pente = (pan.t === 2 ? panneau.inclinaison_plat : pan.p) * rad;
-  const azimut = pan.a * rad;
+  const part = partDirecte(pente, pan.a * rad, pan.h, territoire);
   return JOURS.map((jours, m) => {
     const brut = climat.direct[m].map((directs, type) => {
       const heures = new Array(24).fill(0);
       directs.forEach((direct, h) => {
-        const s = soleil(MILIEU_MOIS[m], h + 0.5, latitude, longitude);
-        const cosH = Math.sqrt(1 - s.sinH ** 2);
-        const cosI = Math.cos(pente) * s.sinH + Math.sin(pente) * cosH * Math.cos(s.azimut - azimut);
         const diffus = (climat.diffus[m][type][h] * (1 + Math.cos(pente))) / 2;
-        heures[(h + DECALAGE_HORAIRE[m]) % 24] = (s.sinH > 0 ? direct * Math.max(cosI, 0) : 0) + diffus;
+        heures[(h + DECALAGE_HORAIRE[m]) % 24] = direct * part[m][h] + diffus;
       });
       return heures;
     });
@@ -56,26 +98,27 @@ export function productionPan(pan, territoire) {
 }
 
 /**
- * Pan décrit à la main, quand le toit n'a pas été calculé : aucune ombre n'est prise en compte.
- * `surface` est celle du pan, dans le sens de la pente.
+ * Pan décrit à la main, quand le toit n'a pas été calculé. Seule l'ombre des montagnes est connue (`horizon`) ;
+ * celle des arbres et des voisins ne l'est pas. `surface` est celle du pan, dans le sens de la pente.
  */
-export function panManuel({ surface, pente, azimut }, territoire) {
-  const { climat, latitude, longitude, panneau } = territoire;
+export function panManuel({ surface, pente, azimut, horizon = "" }, territoire) {
+  const { climat, panneau } = territoire;
   const p = pente * rad;
+  const part = partDirecte(p, azimut * rad, horizon, territoire);
+  const plat = partDirecte(0, 0, "", territoire); // rayonnement global au sol, dont une part est réfléchie
+  const ciel = partDuCiel(p, azimut * rad, horizon);
   const m = JOURS.map((jours, mois) => {
     let total = 0;
     climat.direct[mois].forEach((directs, type) => directs.forEach((direct, h) => {
-      const s = soleil(MILIEU_MOIS[mois], h + 0.5, latitude, longitude);
-      const cosI = Math.cos(p) * s.sinH + Math.sin(p) * Math.sqrt(1 - s.sinH ** 2) * Math.cos(s.azimut - azimut * rad);
       const diffus = climat.diffus[mois][type][h];
-      total += (s.sinH > 0 ? direct * Math.max(cosI, 0) : 0) + (diffus * (1 + Math.cos(p))) / 2;
-      total += ((Math.max(s.sinH, 0) * direct + diffus) * climat.albedo * (1 - Math.cos(p))) / 2;
+      total += direct * part[mois][h] + diffus * ciel;
+      total += ((direct * plat[mois][h] + diffus) * climat.albedo * (1 - Math.cos(p))) / 2;
     }));
     return (total * jours) / 3 / 1000;
   });
   // Les trois quarts de la surface : reculs, cheminées et fenêtres de toit
   const n = Math.floor((surface * 0.75) / (panneau.long * panneau.large));
-  return { s: surface, p: pente, a: azimut, m, n, r: [], manuel: true };
+  return { s: surface, p: pente, a: azimut, m, n, r: [], h: horizon, manuel: true };
 }
 
 // Répartition sur la journée (heure légale) ; normalisée à l'usage
@@ -118,6 +161,9 @@ export function consommation({ kwh, presence, chauffage, eau, voiture = null }) 
     partBase * mBase[m] * base[h] + partChauffage * MOIS_CHAUFFAGE[m] * chauf[h] + partEau * mEau[m] * cumulus[h]
   ) + kwhVoiture * mVoiture[m] * recharge[h]) / jours));
 }
+
+/** Pans à équiper. Ceux que l'outil juge trop peu ensoleillés (`f`) restent vides, sauf si on les accepte tous. */
+export const pansRetenus = (pans, tous) => pans.map((pan) => (pan.f && !tous ? { ...pan, n: 0 } : pan));
 
 /** Répartit `n` panneaux sur les pans, du plus ensoleillé au moins ensoleillé. */
 export function repartir(pans, n) {

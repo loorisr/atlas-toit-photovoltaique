@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
-  JOURS, VOITURE_KWH_KM, bilan, chauffeEau, conseiller, consommation, cout, panManuel, panneaux, productionPan, rentabilite, repartir, soleil, somme,
+  JOURS, VOITURE_KWH_KM, bilan, chauffeEau, conseiller, consommation, cout, hauteurHorizon, panManuel, panneaux, pansRetenus, productionPan, rentabilite,
+  repartir, soleil, somme,
 } from "../simulateur.js";
 
 const eco = JSON.parse(readFileSync(new URL("../economie.json", import.meta.url)));
@@ -125,10 +126,65 @@ test("pan décrit à la main : le sud l'emporte, et l'horizontale rend le global
   const an = (pente, azimut) => somme(panManuel({ surface: 40, pente, azimut }, territoire).m);
   assert.ok(an(30, 180) > an(30, 90) && an(30, 90) > an(30, 0));
   const { direct, diffus } = territoire.climat;
+  const milieu = [15, 45, 74, 105, 135, 162, 198, 228, 258, 288, 318, 344];
+  // Hauteur moyenne du soleil pendant l'heure, minute par minute
+  const sinus = (m, h) => somme(Array.from({ length: 60 }, (_, k) => Math.max(0, soleil(milieu[m], h + (k + 0.5) / 60, latitude, longitude).sinH))) / 60;
   const attendu = somme(JOURS.map((j, m) => (j / 3000) * somme([0, 1, 2].map((t) => somme(direct[m][t].map((d, h) =>
-    d * Math.max(0, soleil([15, 45, 74, 105, 135, 162, 198, 228, 258, 288, 318, 344][m], h + 0.5, latitude, longitude).sinH) + diffus[m][t][h]))))));
-  proche(an(0, 180), attendu, 1e-6);
+    d * sinus(m, h) + diffus[m][t][h]))))));
+  proche(an(0, 180), attendu, attendu * 5e-4);
   const pan = panManuel({ surface: 40, pente: 30, azimut: 180 }, territoire);
   assert.equal(pan.n, 15);
   assert.deepEqual(panneaux(pan, 5, territoire.panneau), []);
+});
+
+// Horizon écrit comme par l'outil : `f` donne la hauteur en degrés selon l'azimut en degrés
+const horizon = (f, n = 36) => String.fromCharCode(...Array.from({ length: n }, (_, k) => 35 + Math.round(f((360 * k) / n))));
+
+test("l'horizon se relit dans toutes les directions", () => {
+  const h = horizon((a) => (a === 90 ? 40 : a === 350 ? 20 : 0));
+  const deg = (a) => (hauteurHorizon(h, (a * Math.PI) / 180) * 180) / Math.PI;
+  proche(deg(90), 40, 1e-9);
+  proche(deg(95), 20, 1e-9); // à mi-chemin entre deux directions
+  proche(deg(355), 10, 1e-9); // la dernière direction rejoint la première
+  proche(deg(-5), deg(355), 1e-9);
+  proche(deg(180), 0, 1e-9);
+  assert.equal(hauteurHorizon("", 1), 0);
+  assert.equal(hauteurHorizon(undefined, 1), 0);
+});
+
+test("une ombre à l'ouest coupe la production du soir sans changer le total du mois", () => {
+  const libre = productionPan(sud, territoire);
+  const ombre = productionPan({ ...sud, h: horizon((a) => (a > 200 && a < 340 ? 50 : 0)) }, territoire);
+  const jour = (p) => p[5][2]; // une journée claire de juin
+  proche(somme(jour(ombre)), somme(jour(libre)), somme(jour(libre)) * 0.1);
+  ombre.forEach((types, m) => proche((somme(types.map(somme)) * JOURS[m]) / 3, sud.m[m] * 0.8, 1e-6));
+  assert.ok(jour(ombre)[18] < 0.5 * jour(libre)[18] && jour(ombre)[10] > jour(libre)[10]);
+  // Moins de soleil le soir, quand on consomme : l'autoconsommation baisse
+  const conso = consommation({ kwh: 4500, presence: "absent", eau: "non", chauffage: false });
+  assert.ok(bilan([ombre], [7], conso, 450).autoconsomme < 0.97 * bilan([libre], [7], conso, 450).autoconsomme);
+});
+
+test("un horizon dégagé ne change rien, avec ou sans données d'horizon", () => {
+  assert.deepEqual(productionPan({ ...sud, h: horizon(() => 0) }, territoire), productionPan(sud, territoire));
+  const [avec, sans] = [horizon(() => 0, 60), ""].map((h) => panManuel({ surface: 40, pente: 30, azimut: 135, horizon: h }, territoire).m);
+  avec.forEach((v, m) => proche(v, sans[m], sans[m] * 2e-3)); // le ciel est intégré par directions dans un cas, exact dans l'autre
+});
+
+test("pan décrit à la main : une montagne au sud pèse surtout l'hiver", () => {
+  const montagne = horizon((a) => (a > 90 && a < 270 ? 25 : 0), 60); // le soleil de décembre monte à 21°
+  const [libre, ombre] = ["", montagne].map((h) => panManuel({ surface: 40, pente: 30, azimut: 180, horizon: h }, territoire));
+  // En décembre, il ne reste que la lumière du ciel
+  const couvert = { ...territoire, climat: { ...territoire.climat, direct: cube(() => 0) } };
+  const ciel = panManuel({ surface: 40, pente: 30, azimut: 180 }, couvert);
+  assert.ok(ombre.m[11] < ciel.m[11] && ombre.m[11] > 0.7 * ciel.m[11], `${ombre.m[11]} ${ciel.m[11]}`);
+  assert.ok(ombre.m[5] > 0.9 * libre.m[5] && ombre.m[5] < libre.m[5]);
+  assert.equal(ombre.h, montagne); // la forme de la journée en tient compte aussi
+});
+
+test("les pans peu ensoleillés ne sont équipés que sur demande, et en dernier", () => {
+  const pans = [{ n: 5 }, { n: 8, f: 1 }, { n: 0 }];
+  assert.deepEqual(pansRetenus(pans, false).map((p) => p.n), [5, 0, 0]);
+  assert.deepEqual(pansRetenus(pans, true).map((p) => p.n), [5, 8, 0]);
+  assert.equal(pans[1].n, 8);
+  assert.deepEqual(repartir(pansRetenus(pans, true), 7), [5, 2, 0]);
 });

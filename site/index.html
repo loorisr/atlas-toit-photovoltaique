@@ -90,8 +90,12 @@
               <select id="m-azimut"><option value="90">Est</option><option value="135">Sud-est</option><option value="180" selected>Sud</option><option value="225">Sud-ouest</option><option value="270">Ouest</option><option value="315">Nord-ouest</option><option value="0">Nord</option><option value="45">Nord-est</option></select></label>
             <label class="ligne" for="m-pente"><span>Pente</span>
               <select id="m-pente"><option value="0">Plat</option><option value="15">Faible (15°)</option><option value="30" selected>Moyenne (30°)</option><option value="45">Forte (45°)</option></select></label>
-            <p class="aide">Les ombres des arbres, des voisins et des montagnes ne sont pas comptées ici.</p>
+            <p class="aide" id="m-ombres"></p>
           </form>
+          <div id="autres-pans" hidden>
+            <label class="ligne" for="tous-pans"><span>Équiper aussi les pans moins ensoleillés</span><input type="checkbox" role="switch" id="tous-pans"></label>
+            <p class="aide" id="effet-tous-pans"></p>
+          </div>
           <div class="si-apte">
             <h3>Pans de toit</h3>
             <div class="defile"><table id="pans">
@@ -100,9 +104,6 @@
             </table></div>
             <p class="aide" id="reculs">Les panneaux sont posés à 30 cm des bords et des obstacles (50 cm sur un toit plat), sur les parties assez ensoleillées.</p>
             <p class="aide" id="rendement"></p>
-            <h3>Eau chaude solaire</h3>
-            <label class="ligne" for="personnes"><span>Personnes dans le logement</span><span class="saisie"><input type="number" id="personnes" min="1" max="12" value="4" inputmode="numeric"></span></label>
-            <p id="thermique" class="aide"></p>
           </div>
         </div>
 
@@ -135,6 +136,9 @@
               <thead><tr><th scope="col">Mois</th><th scope="col">Utilisé sur place</th><th scope="col">Injecté</th><th scope="col">Consommation</th></tr></thead><tbody></tbody>
             </table></div></details>
           </figure>
+          <h3>Eau chaude solaire</h3>
+          <label class="ligne" for="personnes"><span>Personnes dans le logement</span><span class="saisie"><input type="number" id="personnes" min="1" max="12" value="4" inputmode="numeric"></span></label>
+          <p id="thermique" class="aide"></p>
         </div>
 
         <div class="panneau" role="tabpanel" id="p-budget" aria-labelledby="o-budget" hidden>
@@ -172,9 +176,9 @@
     <h2 id="methode-titre">Méthode, sources et limites</h2>
     <p>Tout est calculé à l’avance à partir de données publiques, puis publié sous forme de fichiers. La simulation tourne dans votre navigateur.</p>
     <h3>Ensoleillement</h3>
-    <p>Le relevé laser LiDAR HD de l’IGN décrit chaque toit, arbre et cheminée avec un point d’altitude tous les 50 cm. Pour chaque point de toit, l’outil cherche ce qui masque le ciel dans 60 directions : les obstacles proches, puis les montagnes jusqu’à 40 km. Il cumule ensuite le rayonnement mesuré par satellite <span data-annees></span>, au fil de la course du soleil. Ce rayonnement est relevé tous les 15 km environ, puis lissé entre communes.</p>
+    <p>Le relevé laser LiDAR HD de l’IGN décrit chaque toit, arbre et cheminée avec un point d’altitude tous les 50 cm. Pour chaque point de toit, l’outil cherche ce qui masque le ciel dans 60 directions : les obstacles proches, puis les montagnes jusqu’à 40 km. Il cumule ensuite le rayonnement mesuré par satellite <span data-annees></span>, au fil de la course du soleil : l’ombre d’une cheminée tourne donc au cours de la journée et des saisons. Une antenne fine échappe en général au relevé. Ce rayonnement est relevé tous les 15 km environ, puis lissé entre communes.</p>
     <h3>Panneaux</h3>
-    <p>Les pans de toit sont reconnus automatiquement. L’outil y pose des panneaux de <span data-panneau></span> en restant à 30 cm des bords et des obstacles (50 cm sur un toit plat), sur les seules surfaces appropriées. Un rang peut être décalé pour en poser davantage. La production compte <span data-pertes></span> de pertes (température, onduleur, câbles, salissures).</p>
+    <p>Les pans de toit sont reconnus automatiquement. L’outil y pose des panneaux de <span data-panneau></span> en restant à 30 cm des bords et des obstacles (50 cm sur un toit plat), sur les seules surfaces appropriées. Les pans moins ensoleillés sont proposés à part, et ne comptent pas dans les totaux. Un rang peut être décalé pour en poser davantage. La production compte <span data-pertes></span> de pertes (température, onduleur, câbles, salissures).</p>
     <h3>Autoconsommation</h3>
     <p>Production et consommation sont comparées heure par heure, sur trois journées types par mois (couverte, moyenne, claire). Le résultat est réduit de 10 % pour tenir compte des variations à l’intérieur de l’heure. Les profils de consommation sont des profils types, pas les vôtres. Une voiture électrique compte pour 20 kWh aux 100 km, pertes de recharge comprises, répartis également entre les jours.</p>
     <h3>Budget</h3>

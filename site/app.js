@@ -1,6 +1,6 @@
 import * as maplibre from "./vendor/maplibre-gl.mjs";
 import {
-  VOITURE_KWH_KM, bilan, chauffeEau, conseiller, consommation, panManuel, panneaux, productionPan, rentabilite, repartir, somme,
+  VOITURE_KWH_KM, bilan, chauffeEau, conseiller, consommation, panManuel, panneaux, pansRetenus, productionPan, rentabilite, repartir, somme,
 } from "./simulateur.js";
 
 const $ = (s) => document.querySelector(s);
@@ -426,7 +426,7 @@ function choisir(f, nombreVoulu, adresse) {
   if (toit) marquer(toit.id, false);
   const p = f.properties;
   const lieu = milieu(f);
-  toit = { id: f.id, lieu, surface: p.s, classes: JSON.parse(p.cl), usage: p.u, motif: p.motif, coutSaisi: null };
+  toit = { id: f.id, lieu, surface: p.s, classes: JSON.parse(p.cl), usage: p.u, motif: p.motif, horizon: p.h ?? "", coutSaisi: null };
   toit.commune = territoire.communes.find((c) => c.code === p.co);
   toit.zone = { ...territoire, ...territoire.zones[toit.commune.zone] }; // soleil et climat du secteur
   marquer(f.id, true);
@@ -452,14 +452,27 @@ function choisir(f, nombreVoulu, adresse) {
   $("#manuel").hidden = !manuel;
   $("#classes").hidden = manuel;
   $("#reculs").hidden = manuel;
+  $("#autres-pans").hidden = true;
   if (manuel) {
+    $("#m-ombres").textContent = toit.horizon ? "L’ombre des montagnes est comptée, pas celle des arbres ni des voisins."
+      : "Les ombres des arbres, des voisins et des montagnes ne sont pas comptées ici.";
     $("#verdict").textContent = `${PAS_DE_RESULTAT[toit.motif]} Vous pouvez le décrire vous-même.`;
     resumer("", "Toit non mesuré");
     $("#m-surface").value = Math.max(5, Math.round(toit.surface / 2));
     simulerManuel(nombreVoulu);
   } else {
-    afficherClasses(p.n);
-    equiper(JSON.parse(p.pans), nombreVoulu);
+    toit.tousLesPans = JSON.parse(p.pans);
+    const autres = toit.tousLesPans.filter((pan) => pan.f);
+    afficherClasses(p.n, autres.length > 0);
+    $("#autres-pans").hidden = !autres.length;
+    $("#tous-pans").checked = nombreVoulu > p.n; // un lien partagé peut compter ces pans
+    if (autres.length) {
+      const n = somme(autres.map((pan) => pan.n));
+      const recu = somme(autres.map((pan) => pan.n * somme(pan.m))) / n;
+      $("#effet-tous-pans").textContent = `${nombre(n)} panneau${n > 1 ? "x" : ""} ${p.n ? "de plus" : `possible${n > 1 ? "s" : ""}`}, `
+        + `avec ${nombre(100 * (1 - recu / territoire.optimum))} % de soleil en moins qu’à l’orientation idéale.`;
+    }
+    equiper(pansRetenus(toit.tousLesPans, $("#tous-pans").checked), nombreVoulu);
   }
   $("#contenu").scrollTop = 0;
   if (petitEcran.matches) { // la carte vient de rétrécir : on garde le toit en vue
@@ -481,9 +494,10 @@ function ouvrirOnglet(id) {
   });
 }
 
-function afficherClasses(max) {
+function afficherClasses(max, autresPans) {
   const [tres, bien, peu] = toit.classes;
-  $("#verdict").textContent = max === 0 ? "Ce toit se prête mal au solaire : trop petit, trop découpé ou trop à l’ombre pour y poser des panneaux."
+  $("#verdict").textContent = max === 0 && autresPans ? "Ce toit se prête mal au solaire : des panneaux y tiendraient, mais ils recevraient peu de soleil."
+    : max === 0 ? "Ce toit se prête mal au solaire : trop petit, trop découpé ou trop à l’ombre pour y poser des panneaux."
     : tres >= 15 ? `Ce toit se prête bien au solaire : ${nombre(tres)} m² reçoivent beaucoup de soleil.`
       : "Ce toit peut accueillir des panneaux, avec un ensoleillement moyen.";
   if (max === 0) resumer("peu", "Peu adapté");
@@ -497,7 +511,9 @@ function simulerManuel(nombreVoulu) {
     surface: Math.min(Math.max(Number($("#m-surface").value) || 0, 0), 5000),
     azimut: Number($("#m-azimut").value),
     pente: Number($("#m-pente").value),
+    horizon: toit.horizon,
   }, toit.zone);
+  toit.tousLesPans = [pan];
   equiper([pan], nombreVoulu);
 }
 
@@ -550,6 +566,10 @@ function brancherSimulateur() {
   for (const s of ["#kwh", "#eau", "#chauffage", "#voiture", "#km", "#recharge", "#presence", "#prix"]) $(s).addEventListener("input", () => conseilEtSimuler(Number($("#nombre").value)));
   $("#personnes").addEventListener("input", thermique);
   $("#manuel").addEventListener("input", () => simulerManuel());
+  $("#tous-pans").addEventListener("change", (ev) => {
+    toit.coutSaisi = null;
+    equiper(pansRetenus(toit.tousLesPans, ev.target.checked), toit.max ? Number($("#nombre").value) : undefined);
+  });
   $("#manuel").addEventListener("submit", (ev) => ev.preventDefault());
   $("#conseil").addEventListener("click", (ev) => {
     if (ev.target.closest("button")) { $("#nombre").value = toit.conseil; toit.coutSaisi = null; simuler(); }
@@ -643,7 +663,7 @@ function simuler() {
   $("#rendement").textContent = `Rendement moyen : ${nombre(r.production / kwc)} kWh par an et par kWc installé.`;
   $("#pans tbody").innerHTML = toit.pans.map((p, i) => `<tr class="${repartition[i] ? "" : "inutilise"}">
     <td>${celluleOrientation(p)}</td><td>${p.p}°</td><td>${nombre(p.s)} m²</td><td>${nombre(somme(p.m))}</td>
-    <td>${repartition[i]} sur ${p.n}</td></tr>`).join("");
+    <td>${repartition[i]} sur ${toit.tousLesPans[i].n}</td></tr>`).join("");
 
   chiffres("#chiffres", [
     [`${nombre((100 * r.autoconsomme) / r.production)} %`, "", "de la production utilisée sur place"],
