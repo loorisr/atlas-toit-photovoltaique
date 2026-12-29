@@ -45,6 +45,8 @@ class Parametres:
     # Classes, en part de l'irradiation du meilleur plan possible sans aucune ombre
     seuil_tres_approprie: float = 0.80
     seuil_approprie: float = 0.70
+    # Un pan sans aucune place « appropriée » est quand même calepiné au-dessus de ce seuil, à titre d'option
+    seuil_pose: float = 0.40
 
 
 @dataclass

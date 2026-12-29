@@ -1,5 +1,6 @@
 """Vérifie le modèle sur des cas dont la réponse est connue. Aucun accès au réseau."""
 
+import dataclasses
 import http.client
 import threading
 from http.server import ThreadingHTTPServer
@@ -87,6 +88,17 @@ def test_plan_horizontal_degage(climat):
     assert recu[0] == pytest.approx(climat.global_h.sum() / 1000, rel=0.01)
 
 
+def test_rangees_sur_toit_plat(climat):
+    """Très écartées, les rangées reçoivent autant qu'un plan isolé ; serrées, elles se font de l'ombre."""
+    isole = soleil.plan_degage(climat, 10, 180, 0.2)
+    np.testing.assert_allclose(soleil.rangees(climat, 10, 180, 0.2, 1.134, 1000), isole, rtol=1e-3)
+    perte = 1 - soleil.rangees(climat, 10, 180, 0.2, 1.134, 1.75) / isole
+    assert perte.min() > 0.002  # même l'été, la rangée de devant cache un peu de ciel
+    assert perte[11] > 10 * perte[5]
+    annuelle = [1 - soleil.rangees(climat, 10, 180, 0.2, 1.134, pas).sum() / isole.sum() for pas in (1.2, 1.4, 1.75, 2.5)]
+    assert annuelle == sorted(annuelle, reverse=True) and 0.004 < annuelle[2] < 0.02
+
+
 @pytest.mark.parametrize("pente,azimut", [(30, 180), (30, 90), (45, 270), (20, 0)])
 def test_noyau_conforme_a_la_formule_sans_ombre(climat, pente, azimut):
     t, az = np.tan(np.radians(pente)), np.radians(azimut)
@@ -105,6 +117,54 @@ def test_mur_au_sud_plus_penalisant_qu_au_nord(climat):
     nord[88:90] = 10
     assert scene(sud, [(100, 100)], 0, 0, climat)[0] < 0.55 * libre
     assert 0.75 * libre < scene(nord, [(100, 100)], 0, 0, climat)[0] < 0.95 * libre
+
+
+def une_cheminee(largeur=1, hauteur=1.2, dl=0, dc=0):
+    """Terrasse portant une cheminée de `largeur` pixels, décalée de (dl, dc) pixels par rapport au point (100, 100)."""
+    z = np.zeros((201, 201))
+    z[100 + dl:100 + dl + largeur, 100 + dc:100 + dc + largeur] = hauteur
+    return z
+
+
+def test_ombre_de_cheminee_tourne_avec_le_soleil(climat):
+    """Une cheminée à l'est n'ombrage que le matin, à l'ouest que l'après-midi, au sud surtout l'hiver."""
+    def perte(garde, **ou):
+        c = dataclasses.replace(climat, **{k: getattr(climat, k)[garde] for k in ("mois", "azimut", "sin_h", "direct")},
+                                diffus=np.zeros(12), global_h=np.zeros(12))
+        return 1 - scene(une_cheminee(2, **ou), [(100, 100)], 0, 0, c)[0] / scene(np.zeros((201, 201)), [(100, 100)], 0, 0, c)[0]
+
+    matin = climat.azimut < 180
+    assert perte(matin, dc=3) > 0.05 and perte(~matin, dc=3) == pytest.approx(0, abs=1e-6)
+    assert perte(~matin, dc=-4) > 0.05 and perte(matin, dc=-4) == pytest.approx(0, abs=1e-6)
+    # Au sud, 2 m de haut et 1 m de large, face à 2,25 m : on perd le soleil d'hiver qui passe derrière, pas celui d'été
+    hiver, ete = np.isin(climat.mois, (10, 11, 0)), np.isin(climat.mois, (4, 5, 6))
+    bords = np.degrees(np.arctan2([0.75, -0.25], -2.5))
+    derriere = (climat.azimut > bords[0]) & (climat.azimut < bords[1] % 360)
+    energie = climat.direct * climat.sin_h
+    attendu = energie[hiver & derriere].sum() / energie[hiver].sum()
+    # La cheminée couvre 22° et l'horizon a un point tous les 6° : un point d'écart est permis
+    assert perte(hiver, dl=5, hauteur=2) == pytest.approx(attendu, rel=6 / 22) and attendu > 0.1
+    assert perte(ete, dl=5, hauteur=2) < 0.01
+
+
+def test_pied_de_cheminee_a_l_ombre(climat):
+    """Le pixel qui touche une cheminée d'un seul pixel la voit, et plus fort que le suivant."""
+    libre = scene(np.zeros((201, 201)), [(100, 100)], 0, 0, climat)[0]
+    contre, a_un_metre = (1 - scene(une_cheminee(dl=d), [(100, 100)], 0, 0, climat)[0] / libre for d in (1, 2))
+    assert contre > 0.12 and contre > 2 * a_un_metre > 0
+
+
+def test_horizon_publie():
+    """Un mur de 45° à l'est de la carte, relu depuis le nord géographique."""
+    hauteurs = np.zeros(60)
+    hauteurs[15] = 45
+    assert calcul._coder_horizon(np.zeros(60), 2.0, 36) == "#" * 36
+    h = [ord(c) - ord("#") for c in calcul._coder_horizon(hauteurs, 0.0, 60)]
+    assert h[15] == 45 and sum(h) == 45
+    h = [ord(c) - ord("#") for c in calcul._coder_horizon(hauteurs, 6.0, 60)]  # l'est de la carte est à 96°
+    assert h[16] == 45 and sum(h) == 45
+    texte = calcul._coder_horizon(np.linspace(0, 90, 60), 0.0, 60)
+    assert ord(max(texte)) - ord("#") == calcul.HORIZON_MAX and not set(texte) & set('"\\')
 
 
 def test_horizon_lointain():

@@ -147,6 +147,30 @@ def plan_degage(climat: Climat, pente: float, azimut: float, albedo: float) -> n
     return (direct + ciel + sol) / 1000
 
 
+def rangees(climat: Climat, pente: float, azimut: float, albedo: float, largeur: float, pas: float) -> np.ndarray:
+    """Irradiation mensuelle (kWh/m²) de rangées parallèles posées à plat, chacune à l'ombre de la précédente.
+
+    `largeur` est celle du panneau dans le sens de la pente, `pas` l'écart au sol entre deux rangées. Les rangées
+    sont supposées très longues, et la première compte comme les autres.
+    """
+    p, ecart = np.radians(pente), np.radians(climat.azimut - azimut)
+    haut, vide = largeur * np.sin(p), pas - largeur * np.cos(p)
+    cos_h = np.sqrt(1 - climat.sin_h**2)
+    cos_i = np.cos(p) * climat.sin_h + np.sin(p) * cos_h * np.cos(ecart)
+    # Hauteur du soleil vue dans le plan perpendiculaire aux rangées : seul un soleil de face fait de l'ombre
+    face = cos_h * np.cos(ecart)
+    tangente = climat.sin_h / np.maximum(face, 1e-9)
+    ombre = np.clip((haut - vide * tangente) / (np.sin(p) + np.cos(p) * tangente) / largeur, 0, 1)
+    ombre = np.where(face > 0, ombre, 0)
+    direct = np.bincount(climat.mois, climat.direct * np.maximum(cos_i, 0) * (1 - ombre), 12)
+    # Ciel caché par la rangée de devant, en moyenne du bas au haut du panneau
+    x = (np.arange(20) + 0.5) / 20 * largeur
+    masque = np.arctan2(haut - x * np.sin(p), vide + x * np.cos(p))
+    ciel = climat.diffus * np.mean(1 + np.cos(p + masque)) / 2
+    sol = climat.global_h * albedo * (1 - np.cos(p)) / 2
+    return (direct + ciel + sol) / 1000
+
+
 def meilleur_plan(climat: Climat, albedo: float) -> tuple[float, float, float]:
     """(irradiation annuelle, pente, azimut) du plan fixe optimal."""
     return max(

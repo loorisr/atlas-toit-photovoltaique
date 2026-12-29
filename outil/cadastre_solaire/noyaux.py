@@ -13,11 +13,12 @@ PAS = 0.5
 FIN = 4  # sous-pixels par pixel, pour mesurer les reculs
 MAILLE = 0.1  # finesse du calepinage, en mètres
 RAYON_TERRE = 6_371_000.0
+HAUTEUR_POSE = 0.15  # un panneau est posé un peu au-dessus de la couverture
 
 
 def rayons_proches(azimuts: int, portee: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Décalages (lignes, colonnes, distance) le long de chaque direction, pas croissant."""
-    r, distances = 2 * PAS, []
+    r, distances = PAS, []  # dès le pixel voisin : sinon, le pied d'une cheminée ne la voit pas
     while r <= portee:
         distances.append(r)
         r += max(PAS, 0.06 * r)
@@ -57,6 +58,34 @@ def horizon_lointain(z, x0, y0, pas, x, y, alt, azimuts, debut, portee):
 
 
 @njit(cache=True, fastmath=True)
+def _horizon(z, i0, j0, z0, loin, dl, dc, dist, horizon):
+    """Remplit `horizon` : tangente de l'horizon d'un point dans chaque direction, la première répétée à la fin."""
+    nl, nc = z.shape
+    naz, nr = dl.shape
+    for k in range(naz):
+        haut = loin[k]
+        for q in range(nr):
+            i, j = i0 + dl[k, q], j0 + dc[k, q]
+            if i < 0 or j < 0 or i >= nl or j >= nc:
+                break
+            t = (z[i, j] - z0) / dist[k, q]
+            if t > haut:
+                haut = t
+        horizon[k] = haut
+    horizon[naz] = horizon[0]
+
+
+@njit(cache=True, fastmath=True)
+def horizons(z, lignes, colonnes, alt, loin, dl, dc, dist):
+    """Hauteur (degrés) de l'horizon de quelques points de toit : une ligne par point, une colonne par direction."""
+    naz = dl.shape[0]
+    sortie = np.zeros((len(lignes), naz + 1), np.float32)
+    for p in range(len(lignes)):
+        _horizon(z, lignes[p], colonnes[p], alt[p] + HAUTEUR_POSE, loin, dl, dc, dist, sortie[p])
+    return np.degrees(np.arctan(sortie[:, :naz]))
+
+
+@njit(cache=True, fastmath=True)
 def irradiation(z, lignes, colonnes, alt, a, b, loin, dl, dc, dist, s_mois, s_az, s_tan, s_x, s_y, s_z,
                 s_e, diffus, global_h, albedo):
     """Irradiation mensuelle (kWh/m²) de chaque pixel de toit, ombres comprises.
@@ -64,24 +93,12 @@ def irradiation(z, lignes, colonnes, alt, a, b, loin, dl, dc, dist, s_mois, s_az
     `a` et `b` sont les pentes est et nord du plan porté par le pixel, `alt` son altitude.
     """
     n = len(lignes)
-    naz, nr = dl.shape
-    nl, nc = z.shape
+    naz = dl.shape[0]
     sortie = np.zeros((n, 12), np.float32)
     horizon = np.zeros(naz + 1, np.float32)
     pas_az = 2 * np.pi / naz
     for p in range(n):
-        i0, j0, z0 = lignes[p], colonnes[p], alt[p] + 0.15
-        for k in range(naz):
-            haut = loin[k]
-            for q in range(nr):
-                i, j = i0 + dl[k, q], j0 + dc[k, q]
-                if i < 0 or j < 0 or i >= nl or j >= nc:
-                    break
-                t = (z[i, j] - z0) / dist[k, q]
-                if t > haut:
-                    haut = t
-            horizon[k] = haut
-        horizon[naz] = horizon[0]
+        _horizon(z, lignes[p], colonnes[p], alt[p] + HAUTEUR_POSE, loin, dl, dc, dist, horizon)
 
         norme = 1.0 / np.sqrt(1 + a[p] * a[p] + b[p] * b[p])
         nx, ny, nz = -a[p] * norme, -b[p] * norme, norme

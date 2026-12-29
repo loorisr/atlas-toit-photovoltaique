@@ -15,10 +15,12 @@ from shapely.geometry import shape
 from . import noyaux, sources
 from .config import Parametres
 from .noyaux import PAS
-from .soleil import Climat, meilleur_plan, plan_degage
+from .soleil import Climat, meilleur_plan, plan_degage, rangees
 
 ECHELLE_RASTER = 8  # un niveau du raster = 8 kWh/m²/an
 NATURES_EXCLUES = {"Serre", "Silo"}
+HORIZON_ZERO, HORIZON_MAX = ord("#"), 56  # un caractère par degré, de « # » à « [ » : ni guillemet, ni barre oblique
+DIRECTIONS_PAN = 36  # horizon publié avec chaque pan : assez fin pour l'heure des ombres, et léger
 
 VERS_WGS84 = Transformer.from_crs(2154, 4326, always_xy=True)
 VERS_L93 = Transformer.from_crs(4326, 2154, always_xy=True)
@@ -134,8 +136,39 @@ def _en_rangs(rangs: list[int], colonnes: list[float]) -> list[list]:
             for kv, ku, n in files if not isole(kv, ku, n)]
 
 
+def _sous_panneaux(files, du, dv, lu, lv, pas_v, vecteurs, i_ref, j_ref) -> tuple[np.ndarray, np.ndarray]:
+    """Pixels (lignes, colonnes) les plus proches de 16 points répartis sur chaque panneau."""
+    ux, uy, vx, vy = vecteurs
+    quarts = (np.arange(4) + 0.5) / 4
+    rangs = np.concatenate([np.full(n, kv) for kv, _, n in files])
+    colonnes = np.concatenate([ku + np.arange(n) for _, ku, n in files])
+    u = du + (colonnes[:, None, None] + quarts[:, None]) * lu
+    v = dv + rangs[:, None, None] * pas_v + quarts * lv
+    x, y = u * ux + v * vx, u * uy + v * vy
+    return np.round(i_ref - y / PAS).astype(int).ravel(), np.round(j_ref + x / PAS).astype(int).ravel()
+
+
+def _coder_horizon(hauteurs: np.ndarray, convergence: float, directions: int) -> str:
+    """Horizon lisible par le site : un caractère par direction depuis le nord géographique, au degré près."""
+    n = len(hauteurs)
+    geographique = np.arange(directions) * 360 / directions
+    grille = (geographique - convergence) % 360 * n / 360  # le calcul est fait par rapport au nord de la carte
+    h = np.interp(grille, np.arange(n + 1), np.append(hauteurs, hauteurs[0]))
+    return bytes((HORIZON_ZERO + np.clip(np.round(h), 0, HORIZON_MAX)).astype("u1")).decode("ascii")
+
+
+def _relief_autour(ctx: Contexte, x: float, y: float, alt: float) -> np.ndarray:
+    """Tangente de l'horizon des montagnes dans chaque direction."""
+    return noyaux.horizon_lointain(*ctx.relief, x, y, alt, ctx.p.azimuts, float(ctx.p.marge_m),
+                                   float(ctx.p.portee_relief_m))
+
+
 def _calepiner(ctx: Contexte, lieu: Commune, geo, dans_pan, irr, z, plan, pente, azimut):
-    """Pose les panneaux sur un pan. Renvoie un dict, ou None si rien ne tient."""
+    """Pose les panneaux sur un pan. Renvoie un dict, ou None si rien ne tient.
+
+    Si aucune place n'est assez ensoleillée pour être « appropriée », on accepte des places qui le sont moins :
+    le pan est alors marqué `faible`, et le site ne l'équipe que sur demande.
+    """
     p = ctx.p
     # On ne garde que le pan et un pixel de marge ; le plan est ramené au nouveau coin
     ii, jj = np.nonzero(dans_pan)
@@ -153,42 +186,55 @@ def _calepiner(ctx: Contexte, lieu: Commune, geo, dans_pan, irr, z, plan, pente,
     utile = noyaux.zone_utile(pan, p.recul_toit_plat_m if plat else p.recul_m)
     if plat:
         azimut = _axe_principal(geo)
-        facteur = (plan_degage(lieu.climat, p.inclinaison_toit_plat_deg, azimut + lieu.convergence, p.albedo)
-                   / plan_degage(lieu.climat, 0, 180, p.albedo))
+        horizontal = plan_degage(lieu.climat, 0, 180, p.albedo)
+        incline = rangees(lieu.climat, p.inclinaison_toit_plat_deg, azimut + lieu.convergence, p.albedo,
+                          p.panneau_large_m, p.pas_rangee_toit_plat_m)
+        facteur, gain = incline / horizontal, float(incline.sum() / horizontal.sum())
         profondeur = p.panneau_large_m * np.cos(np.radians(p.inclinaison_toit_plat_deg))
         essais = [(2, p.panneau_long_m + jeu, profondeur, p.pas_rangee_toit_plat_m, 1.0)]
     else:
-        facteur = np.ones(12)
+        facteur, gain = np.ones(12), 1.0
         c = float(np.cos(np.radians(pente)))
         essais = [
             (0, p.panneau_large_m + jeu, p.panneau_long_m + jeu, p.panneau_long_m + jeu, c),
             (1, p.panneau_long_m + jeu, p.panneau_large_m + jeu, p.panneau_large_m + jeu, c),
         ]
-    seuil = ctx.optimum * p.seuil_approprie
-    meilleur = None
-    for pose, lu, lv, pas_v, contraction in essais:
-        ux, uy, vx, vy = _vecteurs(azimut, contraction)
-        du, dv, rangs, colonnes = noyaux.placer_panneaux(
-            utile, pan, irr * float(facteur.mean()), i_ref, j_ref, ux, uy, vx, vy, lu, lv, pas_v, seuil)
-        files = _en_rangs(rangs.tolist(), colonnes.tolist())
-        n = sum(f[2] for f in files)
-        if n and (meilleur is None or n > meilleur["n"]):
-            dx, dy = du * ux + dv * vx, du * uy + dv * vy
-            meilleur = {"n": n, "pose": pose, "rangs": files,
-                        "origine": (i_ref + i0 - dy / PAS, j_ref + j0 + dx / PAS)}
-    if meilleur:
-        meilleur |= {"azimut": azimut, "facteur": facteur}
-    return meilleur
+    for seuil, faible in ((p.seuil_approprie, False), (p.seuil_pose, True)):
+        if irr[pan].max() * gain < ctx.optimum * seuil:
+            continue  # aucun point n'atteint le seuil : aucun panneau ne l'atteindra
+        meilleur = None
+        for pose, lu, lv, pas_v, contraction in essais:
+            ux, uy, vx, vy = vecteurs = _vecteurs(azimut, contraction)
+            du, dv, rangs, colonnes = noyaux.placer_panneaux(
+                utile, pan, irr * gain, i_ref, j_ref, ux, uy, vx, vy, lu, lv, pas_v, ctx.optimum * seuil)
+            files = _en_rangs(rangs.tolist(), colonnes.tolist())
+            n = sum(f[2] for f in files)
+            if n and (meilleur is None or n > meilleur["n"]):
+                dx, dy = du * ux + dv * vx, du * uy + dv * vy
+                i, j = _sous_panneaux(files, du, dv, lu, lv, pas_v, vecteurs, i_ref + i0, j_ref + j0)
+                meilleur = {"n": n, "pose": pose, "rangs": files, "pixels": (i, j), "faible": faible,
+                            "origine": (i_ref + i0 - dy / PAS, j_ref + j0 + dx / PAS)}
+        if meilleur:
+            return meilleur | {"azimut": azimut, "facteur": facteur}
+    return None
 
 
-def _sans_resultat(b: dict, motif: str) -> dict:
+def _sans_resultat(ctx: Contexte, b: dict, motif: str, sol: float) -> dict:
     """Bâtiment gardé sur la carte sans calcul : le site propose alors une saisie manuelle.
 
     motif : « absent » (pas de relevé laser à cet endroit), « recent » (rien de bâti au moment du relevé)
-    ou « illisible » (aucun pan reconnu).
+    ou « illisible » (aucun pan reconnu). `horizon` est celui des montagnes, seule ombre connue ici ; `sol` est
+    l'altitude du terrain.
     """
+    centre = b["geo"].representative_point()
+    if sol < -500:  # pas de terrain fin à cet endroit : celui du relief lointain suffit
+        rel, rx, ry, pas = ctx.relief
+        i, j = int((ry - centre.y) / pas), int((centre.x - rx) / pas)
+        sol = float(rel[min(max(i, 0), rel.shape[0] - 1), min(max(j, 0), rel.shape[1] - 1)])
+    relief = _relief_autour(ctx, centre.x, centre.y, sol + (b["hauteur"] or 5.0))
     return {**_identite(b), "surface": round(b["geo"].area, 1), "classes": [0, 0, 0], "irr": 0, "panneaux": 0,
-            "kwh": 0, "pans": [], "motif": motif}
+            "kwh": 0, "pans": [], "motif": motif,
+            "horizon": _coder_horizon(np.degrees(np.arctan(relief)), b["lieu"].convergence, len(relief))}
 
 
 def _identite(b: dict) -> dict:
@@ -219,20 +265,22 @@ def traiter_dalle(ctx: Contexte, kx: int, ky: int) -> tuple[list[dict], dict[str
     tours = round(p.debord_m / PAS)
     etendue = noyaux.dilater(emprise.copy(), tours)
 
-    rel, rx, ry, rpas = ctx.relief
     seuils = ctx.optimum * np.array([p.seuil_approprie, p.seuil_tres_approprie])
     sortie, raster = [], []
     for n, b in enumerate(bats):
         f = _fenetre(b["geo"].buffer(p.debord_m + 1), x0, y0, z.shape)
         fen = np.s_[f[0]:f[1], f[2]:f[3]]
         lieu = b["lieu"]
+        centre = b["geo"].representative_point()
+        terrain = float(sol[min(int((y0 - centre.y) / PAS), sol.shape[0] - 1),
+                            min(int((centre.x - x0) / PAS), sol.shape[1] - 1)])
         sol_bati = emprise[fen] == n
         masque = sol_bati & toit[fen]
         if (z[fen][sol_bati] < -500).sum() > 0.5 * sol_bati.sum():
-            sortie.append(_sans_resultat(b, "absent"))
+            sortie.append(_sans_resultat(ctx, b, "absent", terrain))
             continue
         if masque.sum() * PAS**2 < p.surface_min_batiment_m2 / 2:
-            sortie.append(_sans_resultat(b, "recent"))
+            sortie.append(_sans_resultat(ctx, b, "recent", terrain))
             continue
         zf = z[fen].astype(np.float64)
         local, qualite = noyaux.plans_locaux(zf, masque)
@@ -252,12 +300,10 @@ def traiter_dalle(ctx: Contexte, kx: int, ky: int) -> tuple[list[dict], dict[str
         garde = np.hypot(a, b_) < np.tan(np.radians(p.pente_max_deg))
         ii, jj, a, b_, alt, e = (v[garde] for v in (ii, jj, a, b_, alt, e))
         if not len(ii):
-            sortie.append(_sans_resultat(b, "illisible"))
+            sortie.append(_sans_resultat(ctx, b, "illisible", terrain))
             continue
 
-        centre = b["geo"].representative_point()
-        loin = noyaux.horizon_lointain(rel, rx, ry, rpas, centre.x, centre.y, float(np.median(alt)), p.azimuts,
-                                       float(p.marge_m), float(p.portee_relief_m))
+        loin = _relief_autour(ctx, centre.x, centre.y, float(np.median(alt)))
         mensuel = noyaux.irradiation(z, ii + f[0], jj + f[2], alt, a, b_, loin, *ctx.rayons, *lieu.soleil,
                                      lieu.climat.diffus, lieu.climat.global_h, p.albedo)
         annuel = mensuel.sum(1)
@@ -265,7 +311,9 @@ def traiter_dalle(ctx: Contexte, kx: int, ky: int) -> tuple[list[dict], dict[str
 
         irr = np.zeros(masque.shape, np.float32)
         irr[ii, jj] = annuel
-        pans, classes = [], np.zeros(3)
+        numero = np.full(masque.shape, -1)  # du pixel à sa ligne dans `mensuel`
+        numero[ii, jj] = np.arange(len(ii))
+        pans, classes, recu = [], np.zeros(3), 0.0
         for k, (pa, pb, pc) in enumerate(plans, 1):
             px = e == k
             if not px.any():
@@ -280,26 +328,39 @@ def traiter_dalle(ctx: Contexte, kx: int, ky: int) -> tuple[list[dict], dict[str
                    "a": round((azimut + lieu.convergence) % 360) % 360,
                    "m": [round(float(v)) for v in mois], "n": 0}
             if pose:
+                # La production vient des seuls pixels sous les panneaux, pas des coins à l'ombre laissés vides
+                sous = numero[pose["pixels"]]
+                sous = sous[(sous >= 0) & (e[sous] == k)]
+                points = np.unique(sous)
+                points = points[np.linspace(0, len(points) - 1, min(len(points), 64)).astype(int)]
+                horizon = np.median(noyaux.horizons(z, ii[points] + f[0], jj[points] + f[2], alt[points], loin,
+                                                    *ctx.rayons), axis=0)
                 oi, oj = pose["origine"]
                 lon, lat = VERS_WGS84.transform(x0 + (f[2] + oj) * PAS, y0 - (f[0] + oi) * PAS)
                 pan |= {"n": pose["n"], "t": pose["pose"], "o": [round(lon, 7), round(lat, 7)], "r": pose["rangs"],
-                        "m": [round(float(v)) for v in mois * pose["facteur"]]}
+                        "m": [round(float(v)) for v in mensuel[sous].mean(0) * pose["facteur"]],
+                        "h": _coder_horizon(horizon, lieu.convergence, DIRECTIONS_PAN)}
+                if pose["faible"]:
+                    pan["f"] = 1
+                mois = mois * pose["facteur"]
                 if pose["pose"] == 2:
                     pan["a"] = round((pose["azimut"] + lieu.convergence) % 360) % 360
             pans.append(pan)
+            recu += float(mois.sum()) * pan["s"]
         if not pans:
-            sortie.append(_sans_resultat(b, "illisible"))
+            sortie.append(_sans_resultat(ctx, b, "illisible", terrain))
             continue
-        pans.sort(key=lambda q: (q["n"] == 0, -sum(q["m"])))
-        nb = sum(q["n"] for q in pans)
+        pans.sort(key=lambda q: (q["n"] == 0, "f" in q, -sum(q["m"])))
+        appropries = [q for q in pans if "f" not in q]  # les autres ne comptent ni dans le total, ni dans le bilan
+        nb = sum(q["n"] for q in appropries)
         surface = sum(q["s"] for q in pans)
         sortie.append({
             **_identite(b),
             "surface": round(surface, 1),
             "classes": [round(float(c)) for c in classes],
-            "irr": round(sum(sum(q["m"]) * q["s"] for q in pans) / surface),
+            "irr": round(recu / surface),
             "panneaux": nb,
-            "kwh": round(sum(q["n"] * sum(q["m"]) for q in pans) * p.panneau_wc / 1000 * p.ratio_performance),
+            "kwh": round(sum(q["n"] * sum(q["m"]) for q in appropries) * p.panneau_wc / 1000 * p.ratio_performance),
             "pans": pans,
             "motif": "",
         })

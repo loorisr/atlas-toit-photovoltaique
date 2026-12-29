@@ -181,6 +181,8 @@ def vecteurs_racine(resultats: Path, x: int, y: int, optimum: float, seuils: tup
                               "rnb": b["rnb"] or "",
                               "cl": json.dumps(b["classes"], separators=(",", ":")),
                               "pans": json.dumps(b["pans"], separators=(",", ":"))}
+                        if b["motif"]:
+                            a["h"] = b["horizon"]
                     objets.append({"geometry": g, "properties": a, "id": identifiant(b["id"])})
                 if objets:
                     donnees = mapbox_vector_tile.encode(

@@ -74,13 +74,13 @@ Tant que Pages n'est pas activé, le workflow se limite aux tests. Après l'acti
 
 ## Méthode
 
-1. **Relief et obstacles.** Le MNS LiDAR HD (un point tous les 50 cm) donne la forme des toits, des arbres et des cheminées. Pour chaque point de toit, on cherche l'horizon dans 60 directions : obstacles jusqu'à 120 m, puis montagnes jusqu'à 40 km avec courbure terrestre. Au-delà de la frontière, où le modèle de l'IGN s'arrête, le relief vient de Copernicus.
+1. **Relief et obstacles.** Le MNS LiDAR HD (un point tous les 50 cm) donne la forme des toits, des arbres et des cheminées. Pour chaque point de toit, on cherche l'horizon dans 60 directions : obstacles jusqu'à 120 m, puis montagnes jusqu'à 40 km avec courbure terrestre. L'horizon est comparé à la position du soleil toutes les 20 minutes, trois jours par mois : l'ombre d'une cheminée tourne donc avec lui. Au-delà de la frontière, où le modèle de l'IGN s'arrête, le relief vient de Copernicus.
 2. **Rayonnement.** Dix ans de mesures satellite horaires (SARAH-3) sont résumés en une année type. Un point climatique est relevé par maille habitée de 15 km, au centre de sa population, et chaque commune mélange les points voisins. Le rayonnement direct est ajouté quand le soleil dépasse l'horizon du point, le diffus selon la part de ciel visible (modèle de Hay-Davies).
 3. **Pans de toit.** Ajustement de plans locaux, croissance de régions, fusion des voisins coplanaires. L'emprise BD TOPO suit les murs, donc chaque pan peut déborder de 2,5 m s'il reste dans son plan.
-4. **Calepinage.** Sur chaque pan, on cherche les rangs qui posent le plus de panneaux, à 30 cm des bords et obstacles (50 cm sur un toit plat), là où l'ensoleillement atteint 70 % du meilleur plan possible (« approprié ») ; « très approprié » commence à 80 %. Ce meilleur plan est une moyenne du territoire, pondérée par la population : une couleur veut dire la même chose partout, mais un même toit peut changer de classe si on agrandit le territoire. Un toit plat reçoit des rangées inclinées à 10°. Un point isolé qui dépasse de moins de 30 cm (tuile, crochet, bruit de mesure) n'est pas un obstacle, et un rang peut se décaler par rapport aux autres s'il porte ainsi plus de panneaux.
-5. **Simulation.** Dans le navigateur : production et consommation heure par heure sur 36 journées types, autoconsommation, recharge d'une voiture électrique, budget sur 25 ans, chauffe-eau solaire (méthode f-chart).
+4. **Calepinage.** Sur chaque pan, on cherche les rangs qui posent le plus de panneaux, à 30 cm des bords et obstacles (50 cm sur un toit plat), là où l'ensoleillement atteint 70 % du meilleur plan possible (« approprié ») ; « très approprié » commence à 80 %. Ce meilleur plan est une moyenne du territoire, pondérée par la population : une couleur veut dire la même chose partout, mais un même toit peut changer de classe si on agrandit le territoire. Un toit plat reçoit des rangées inclinées à 10°, chacune un peu à l'ombre de la précédente. Un pan sans aucune place appropriée est calepiné quand même, à partir de 40 % (`seuil_pose`) : le site le propose en option, et il ne compte pas dans les totaux. La production se calcule avec les seuls points situés sous les panneaux. Un point isolé qui dépasse de moins de 30 cm (tuile, crochet, bruit de mesure) n'est pas un obstacle, et un rang peut se décaler par rapport aux autres s'il porte ainsi plus de panneaux.
+5. **Simulation.** Dans le navigateur : production et consommation heure par heure sur 36 journées types, en tenant compte de l'heure des ombres (chaque pan est publié avec son horizon médian, dans 36 directions), autoconsommation, recharge d'une voiture électrique, budget sur 25 ans, chauffe-eau solaire (méthode f-chart).
 
-Un bâtiment sans résultat reste cliquable : trop récent pour le relevé laser, ou toit non reconnu. Le site l'explique et propose de décrire le pan à la main (surface, pente, orientation), alors sans ombrage.
+Un bâtiment sans résultat reste cliquable : trop récent pour le relevé laser, ou toit non reconnu. Le site l'explique et propose de décrire le pan à la main (surface, pente, orientation). Seule l'ombre des montagnes est alors comptée.
 
 ### Vérifications
 
@@ -92,6 +92,8 @@ Un bâtiment sans résultat reste cliquable : trop récent pour le relevé laser
 ### Limites connues
 
 - Le relevé laser a quelques années : une construction ou un arbre abattu depuis n'apparaît pas.
+- Une antenne, un câble ou un mât fin échappe en général au relevé laser : son ombre n'est pas comptée.
+- Un panneau à moitié à l'ombre perd en réalité un peu plus que la moitié de sa production : cette perte électrique n'est pas comptée.
 - Les arbres sont opaques toute l'année, ce qui pénalise un peu les toits bordés de feuillus en hiver.
 - Le climat est le même dans toute une commune. En Savoie, il change de 0,3 % en général entre deux communes voisines, et de 4 % au plus.
 - Pour la saisie manuelle d'un toit, le site prend le point climatique le plus proche, sans mélange.

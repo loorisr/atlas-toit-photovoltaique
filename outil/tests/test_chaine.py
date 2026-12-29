@@ -11,7 +11,7 @@ import shapely
 from pmtiles.reader import MmapSource, Reader, all_tiles
 from test_calcul import LAT, LON, climat  # noqa: F401 (fixture)
 
-from cadastre_solaire import calcul, sources, tuiles
+from cadastre_solaire import calcul, soleil, sources, tuiles
 from cadastre_solaire.config import Parametres
 
 KX, KY = 926, 6514
@@ -26,8 +26,19 @@ def bati(cleabs, x, y, largeur, hauteur):
 
 
 @pytest.fixture
-def dalle(monkeypatch, climat, tmp_path):  # noqa: F811
-    p = Parametres(marge_m=MARGE)
+def preparer(monkeypatch, climat, tmp_path):  # noqa: F811
+    """Prépare la scène ; `retouche` modifie le MNS avant le calcul, `crete` ajoute une montagne au sud."""
+    return lambda retouche=None, crete=False, **reglages: _scene(monkeypatch, climat, tmp_path, retouche, crete, reglages)
+
+
+@pytest.fixture
+def dalle(preparer):
+    ctx = preparer()
+    return ctx, calcul.traiter_dalle(ctx, KX, KY)
+
+
+def _scene(monkeypatch, climat, tmp_path, retouche, crete, reglages):  # noqa: F811
+    p = Parametres(**{"marge_m": MARGE, **reglages})
     n = (1000 + 2 * MARGE) * 2
     x = KX * 1000 - MARGE + np.arange(n) * 0.5
     y = KY * 1000 + 1000 + MARGE - np.arange(n) * 0.5
@@ -36,6 +47,8 @@ def dalle(monkeypatch, climat, tmp_path):  # noqa: F811
     i = np.flatnonzero((y >= KY * 1000 + 499.4) & (y <= KY * 1000 + 510.6))
     j = np.flatnonzero((x >= KX * 1000 + 499.4) & (x <= KX * 1000 + 514.6))
     z[np.ix_(i, j)] = (308 - np.tan(np.radians(30)) * np.abs(y[i] - (KY * 1000 + 505)))[:, None]
+    if retouche:
+        retouche(z, x - KX * 1000, y - KY * 1000)
     x0, y0 = KX * 1000, KY * 1000
     monkeypatch.setattr(sources, "batiments", lambda *a: [
         bati("BATIMENT0000000000000042", x0 + 500, y0 + 500, 14, 10),
@@ -44,13 +57,15 @@ def dalle(monkeypatch, climat, tmp_path):  # noqa: F811
     ])
     monkeypatch.setattr(sources, "dalle_mns", lambda *a: z)
     monkeypatch.setattr(sources, "dalle_sol", lambda *a: np.full((n // 4, n // 4), 300.0, "f4"))
-    ctx = calcul.Contexte(
+    relief = np.full((400, 400), 300.0, "f4")
+    if crete:
+        relief[298:302] = 1500  # premier rang à 2 462 m au sud de la dalle
+    return calcul.Contexte(
         cache=tmp_path, p=p,
         communes=[calcul.Commune("73065", shapely.box(x0 - 9000, y0 - 5000, x0 - 5000, y0 + 5000), LAT, LON, climat),
                   calcul.Commune("73008", shapely.box(x0 - 5000, y0 - 5000, x0 + 5000, y0 + 5000), LAT, LON, climat)],
-        relief=(np.full((400, 400), 300.0, "f4"), x0 - 5000.0, y0 + 5000.0, 25.0),
+        relief=(relief, x0 - 5000.0, y0 + 5000.0, 25.0),
     )
-    return ctx, calcul.traiter_dalle(ctx, KX, KY)
 
 
 def test_maison(dalle):
@@ -70,6 +85,71 @@ def test_maison(dalle):
     # Un pan de 15,2 × 6,5 m moins 30 cm de recul : au plus cinq rangées de huit en paysage
     assert 35 <= sud["n"] <= 40 and sud["n"] == sum(r[2] for r in sud["r"])
     assert len(raster["v"]) == pytest.approx(15.2 * 11.2 * 4, rel=0.08)
+
+
+def degres(horizon):
+    """Horizon publié, en degrés, une valeur par direction depuis le nord."""
+    return [ord(c) - calcul.HORIZON_ZERO for c in horizon]
+
+
+def test_pan_peu_ensoleille_en_option(dalle, preparer):
+    ctx, (bats, _) = dalle
+    maison = bats[0]
+    sud, nord = maison["pans"]
+    assert "f" not in sud and nord["f"] == 1 and nord["n"] >= 30
+    assert ctx.p.seuil_pose * ctx.optimum < sum(nord["m"]) < ctx.p.seuil_approprie * ctx.optimum
+    # En option seulement : ni le nombre de panneaux ni la production du bâtiment ne les comptent
+    assert maison["panneaux"] == sud["n"]
+    assert maison["kwh"] == pytest.approx(sud["n"] * sum(sud["m"]) * 0.45 * 0.8, abs=1)
+    strict = calcul.traiter_dalle(preparer(seuil_pose=0.7), KX, KY)[0][0]
+    assert [p["n"] for p in strict["pans"]] == [sud["n"], 0] and "f" not in strict["pans"][1]
+
+
+def test_relief_lointain(dalle, preparer):
+    """Une montagne au sud ombrage les toits calculés, et se retrouve dans l'horizon des toits à décrire à la main."""
+    maison, recent = dalle[1][0]
+    assert degres(recent["horizon"]) == [0] * 60
+    ombragee, recent = calcul.traiter_dalle(preparer(crete=True), KX, KY)[0]
+    h = degres(recent["horizon"])
+    vue = [np.degrees(np.arctan((1500 - 306) / (2462 + y))) for y in (705, 505)]  # 21° et 22°
+    assert h[30] == pytest.approx(vue[0], abs=1) and max(h[45:] + h[:15]) == 0
+    libre, pan = maison["pans"][0], ombragee["pans"][0]
+    assert degres(libre["h"])[18] == 0 and degres(pan["h"])[18] == pytest.approx(vue[1], abs=1)
+    assert pan["m"][11] < 0.6 * libre["m"][11] and pan["m"][5] > 0.95 * libre["m"][5]
+
+
+def test_production_sous_les_panneaux(dalle, preparer):
+    """Un coin de pan à l'ombre, laissé sans panneau, ne pèse pas sur la production."""
+    def recu_et_moyenne(resultat):
+        bats, raster = resultat
+        sud = raster["i"] > -round((KY * 1000 + 505) * 2)  # lignes croissantes vers le sud
+        return sum(bats[0]["pans"][0]["m"]), raster["v"][sud].mean() * calcul.ECHELLE_RASTER
+
+    def tour(z, x, y):
+        z[np.ix_((y > 493) & (y < 498), (x > 509) & (x < 516))] = 320
+
+    recu, moyenne = recu_et_moyenne(dalle[1])
+    assert recu == pytest.approx(moyenne, rel=0.01)
+    recu, moyenne = recu_et_moyenne(calcul.traiter_dalle(preparer(tour), KX, KY))
+    assert recu > 1.05 * moyenne
+
+
+def test_toit_plat(preparer):
+    """Le gain d'inclinaison est celui de l'année entière, ombre entre rangées déduite."""
+    def terrasse(z, x, y):
+        z[np.ix_((y > 499) & (y < 511), (x > 499) & (x < 515))] = 306
+
+    ctx = preparer(terrasse)
+    pan, = calcul.traiter_dalle(ctx, KX, KY)[0][0]["pans"]
+    c, p = ctx.communes[1].climat, ctx.p
+    assert pan["t"] == 2 and pan["n"] > 20 and pan["a"] == pytest.approx(182, abs=1)
+    plan = soleil.plan_degage(c, 10, pan["a"], p.albedo).sum()
+    assert 0.98 * plan < sum(pan["m"]) < 0.997 * plan
+    # Le seuil se juge sur ce que les panneaux reçoivent vraiment
+    for part, faible in ((0.99, False), (1.01, True)):
+        ctx = preparer(terrasse, seuil_approprie=part * sum(pan["m"]) / ctx.optimum)
+        autre, = calcul.traiter_dalle(ctx, KX, KY)[0][0]["pans"]
+        assert autre["n"] == pan["n"] and ("f" in autre) == faible
 
 
 def test_publication_relue(dalle, tmp_path):
@@ -97,6 +177,10 @@ def test_publication_relue(dalle, tmp_path):
         t = mapbox_vector_tile.decode(gzip.decompress(Reader(source).get(16, x, y)))
     maison = next(o for o in t["batiments"]["features"] if o["id"] == 42)
     assert len(json.loads(maison["properties"]["pans"])) == 2 and maison["properties"]["motif"] == ""
+    assert "h" not in maison["properties"]
+    recent = next(o for _, v in vecteurs for o in mapbox_vector_tile.decode(gzip.decompress(v))["batiments"]["features"]
+                  if o["id"] == 43 and "pans" in o["properties"])
+    assert recent["properties"]["h"] == "#" * 60
 
 
 def test_vue_d_ensemble(dalle, tmp_path):
