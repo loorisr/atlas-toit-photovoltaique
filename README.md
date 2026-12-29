@@ -36,7 +36,7 @@ Un territoire se décrit en quelques lignes (`outil/territoires/`) :
 ```toml
 nom = "Savoie"
 slug = "savoie"
-departement = "73"          # ou : epci = "200068674", ou : communes = ["73008", "73051"]
+departement = "73"          # ou ["73", "74"], ou : epci = "200068674", ou : communes = ["73008", "73051"]
 
 [parametres]                # facultatif, voir config.py
 panneau_wc = 450

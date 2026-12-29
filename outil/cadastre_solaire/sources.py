@@ -72,20 +72,20 @@ def _ecrire(chemin: Path, contenu: bytes) -> None:
 # --- Limites administratives -------------------------------------------------
 
 
-def communes(cache: Path, departement: str | None, epci: str | None, codes: list[str]) -> list[dict]:
+def communes(cache: Path, departements: list[str], epci: str | None, codes: list[str]) -> list[dict]:
     """Liste de communes (Feature GeoJSON, WGS84), avec la position de la mairie dans les propriétés."""
-    fichier = cache / f"territoire-{departement or epci or '-'.join(codes)}.json"
+    fichier = cache / f"territoire-{epci or '-'.join(departements or codes)}.json"
     if not fichier.exists():
         def lire(geometrie: str) -> list[dict]:
             champs = {"fields": "nom,code,population", "format": "geojson", "geometry": geometrie}
-            if departement or epci:
-                groupe = f"departements/{departement}" if departement else f"epcis/{epci}"
-                return _get(f"{GEO}/{groupe}/communes", champs).json()["features"]
+            groupes = [f"epcis/{epci}"] if epci else [f"departements/{d}" for d in departements]
+            if groupes:
+                return [o for g in groupes for o in _get(f"{GEO}/{g}/communes", champs).json()["features"]]
             return [_get(f"{GEO}/communes/{c}", champs).json() for c in codes]
 
         resultat = lire("contour")
         if not resultat:
-            raise RuntimeError(f"Aucune commune trouvée pour {departement or epci or codes}")
+            raise RuntimeError(f"Aucune commune trouvée pour {epci or departements or codes}")
         mairies = {o["properties"]["code"]: o["geometry"]["coordinates"] for o in lire("mairie")}
         for o in resultat:
             o["properties"]["mairie"] = mairies[o["properties"]["code"]]

@@ -53,7 +53,7 @@ class Parametres:
 class Territoire:
     nom: str
     slug: str
-    departement: str | None = None
+    departement: list[str] = field(default_factory=list)  # « "73" » est accepté et devient une liste
     epci: str | None = None
     communes: list[str] = field(default_factory=list)
     parametres: Parametres = field(default_factory=Parametres)
@@ -66,6 +66,8 @@ def lire_territoire(chemin: Path) -> Territoire:
     inconnus = set(surcharge) - connus
     if inconnus:
         raise SystemExit(f"Paramètres inconnus dans {chemin} : {', '.join(sorted(inconnus))}")
+    if isinstance(brut.get("departement"), str):
+        brut["departement"] = [brut["departement"]]
     territoire = Territoire(**brut, parametres=Parametres(**surcharge))
     if sum(map(bool, (territoire.departement, territoire.epci, territoire.communes))) != 1:
         raise SystemExit(f"{chemin} : indiquez `departement`, `epci` ou `communes` (un seul des trois).")

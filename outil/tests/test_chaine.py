@@ -12,7 +12,7 @@ from pmtiles.reader import MmapSource, Reader, all_tiles
 from test_calcul import LAT, LON, climat  # noqa: F401 (fixture)
 
 from cadastre_solaire import calcul, soleil, sources, tuiles
-from cadastre_solaire.config import Parametres
+from cadastre_solaire.config import Parametres, lire_territoire
 
 KX, KY = 926, 6514
 MARGE = 40
@@ -230,3 +230,27 @@ def test_altitudes_en_cache(tmp_path):
     with pytest.raises(zlib.error):
         (tmp_path / "z").write_bytes(b"tronque")
         sources._lire_altitudes(tmp_path / "z")
+
+
+def test_territoire_de_plusieurs_departements(tmp_path, monkeypatch):
+    def lire(texte):
+        (tmp_path / "t.toml").write_text('nom = "T"\nslug = "t"\n' + texte, encoding="utf8")
+        return lire_territoire(tmp_path / "t.toml")
+
+    assert lire('departement = "73"').departement == ["73"]
+    t = lire('departement = ["73", "74"]')
+    assert t.departement == ["73", "74"]
+    with pytest.raises(SystemExit):
+        lire('departement = "73"\nepci = "200068674"')
+
+    class Reponse:
+        def __init__(self, url):
+            self.code = url.split("/")[-2] + "001"
+
+        def json(self):
+            return {"features": [{"properties": {"code": self.code}, "geometry": {"coordinates": [6.0, 45.0]}}]}
+
+    monkeypatch.setattr(sources, "_get", lambda url, champs: Reponse(url))
+    lues = sources.communes(tmp_path, t.departement, t.epci, t.communes)
+    assert [o["properties"]["code"] for o in lues] == ["73001", "74001"]
+    assert (tmp_path / "territoire-73-74.json").exists()

@@ -332,7 +332,7 @@ function brancherRecherche() {
     if (texte.length < 3) { resultats = []; fermer(); return; }
     const { lat, lng } = carte.getCenter();
     const p = new URLSearchParams({ q: texte, limit: 20, autocomplete: 1, index: "address", lat, lon: lng });
-    if (departements.size === 1) p.set("depcode", [...departements][0]);
+    p.set("depcode", [...departements].join(",")); // sinon, les homonymes du reste de la France prennent toute la place
     const r = await lire(`${GEOCODAGE}/search?${p}`);
     if (moi !== numero) return;
     resultats = r.features.filter((f) => codes.has(f.properties.citycode)).slice(0, 6);
