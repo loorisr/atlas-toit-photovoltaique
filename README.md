@@ -131,6 +131,7 @@ Les bibliothèques de `site/vendor/` et les données d'origine ci-dessous garden
 | Relief hors de France : [Copernicus DEM GLO-30](https://registry.opendata.aws/copernicus-dem/) | © DLR e.V. 2010-2014 et © Airbus Defence and Space GmbH 2014-2018, fourni par l'Union européenne et l'ESA dans le cadre de COPERNICUS ; tous droits réservés | Licence Copernicus DEM, usage gratuit avec mention |
 | Contours des communes | geo.api.gouv.fr | Licence Ouverte 2.0 |
 | Adresses | Base Adresse Nationale | Licence Ouverte 2.0 |
+| Lien entre bâtiments et adresses | Référentiel national des bâtiments (RNB) | Licence Ouverte 2.0 |
 
 L'API gratuite d'Open-Meteo est réservée aux usages non commerciaux. Elle ne sert qu'au calcul (dix requêtes par point climatique), jamais au site.
 Les bibliothèques embarquées sont listées dans `site/vendor/LISEZMOI.md`.

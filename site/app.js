@@ -1,3 +1,4 @@
+import { adressesDe, batimentsDe, identifiants, libelle } from "./adresse.js";
 import * as maplibre from "./vendor/maplibre-gl.mjs";
 import {
   VOITURE_KWH_KM, bilan, chauffeEau, conseiller, consommation, panManuel, panneaux, pansRetenus, productionPan, rentabilite, repartir, somme,
@@ -294,11 +295,19 @@ function batimentProche(point, rayonMax) {
   return null;
 }
 
-/** Va à un point et ouvre le toit qui s'y trouve (ou le plus proche, dans `marge` pixels). */
-function allerA(lngLat, zoom, marge = 4, adresse) {
+/** Plus grand bâtiment de la carte portant l'un des identifiants RNB donnés, s'il est chargé. */
+function batimentRnb(ids) {
+  if (!ids.length) return null;
+  return carte.querySourceFeatures("batiments", { sourceLayer: "batiments" })
+    .filter((f) => identifiants(f.properties.rnb).some((id) => ids.includes(id)))
+    .sort((a, b) => b.properties.s - a.properties.s)[0] ?? null;
+}
+
+/** Va à un point et ouvre le toit qui porte un des identifiants `rnb`, sinon le plus proche dans `marge` pixels. */
+function allerA(lngLat, zoom, marge = 4, adresse, rnb = []) {
   return new Promise((fini) => {
     carte.once("moveend", () => carte.once("idle", () => {
-      const f = batimentProche(carte.project(lngLat), marge);
+      const f = batimentRnb(rnb) ?? batimentProche(carte.project(lngLat), marge);
       if (f) choisir(f, undefined, adresse);
       fini(Boolean(f));
     }));
@@ -369,8 +378,13 @@ function brancherRecherche() {
       annoncer("Choisissez votre toit sur la carte.");
       return;
     }
-    // À ce zoom, 100 pixels font environ 30 m : le point d'adresse est souvent au portail
-    if (!await allerA({ lng, lat }, 18.5, 100, f.properties.name)) annoncer("Pas de toit repéré à cette adresse. Choisissez le bon bâtiment sur la carte.");
+    // Le point d'adresse est souvent au portail, parfois plus près du voisin : le RNB dit quel est le bon bâtiment
+    const lies = await batimentsDe(f.properties.id).catch(() => []);
+    const cible = lies.length ? { lng: lies[0].point[0], lat: lies[0].point[1] } : { lng, lat };
+    // Sans réponse, on prend le toit le plus proche. À ce zoom, 100 pixels font environ 30 m
+    const trouve = await allerA(cible, 18.5, 100, f.properties.name, lies.map((b) => b.id));
+    if (!trouve) annoncer("Pas de toit repéré à cette adresse. Choisissez le bon bâtiment sur la carte.");
+    else if (!lies.length) annoncer("Toit le plus proche de cette adresse : vérifiez sur la carte que c’est le bon.");
   }
 
   champ.addEventListener("input", () => { clearTimeout(attente); attente = setTimeout(chercherSansEchec, 250); });
@@ -422,6 +436,14 @@ const PAS_DE_RESULTAT = {
   illisible: "Le relevé laser ne permet pas de reconnaître la forme de ce toit, souvent parce qu’il est petit ou caché par des arbres.",
 };
 
+/** Adresse d'un bâtiment. Si le RNB ne la connaît pas, la rue la plus proche, sans numéro : ce serait peut-être celui du voisin. */
+async function nommer(rnb, lieu) {
+  const nom = libelle(await adressesDe(rnb));
+  if (nom) return nom;
+  const a = (await lire(`${GEOCODAGE}/reverse?lon=${lieu.lng}&lat=${lieu.lat}&index=address&limit=1`)).features[0]?.properties;
+  return a && a.distance < 60 ? a.street ?? null : null;
+}
+
 function choisir(f, nombreVoulu, adresse) {
   if (toit) marquer(toit.id, false);
   const p = f.properties;
@@ -433,9 +455,8 @@ function choisir(f, nombreVoulu, adresse) {
 
   $("#titre").textContent = adresse ?? "Votre toit";
   const demande = f.id;
-  if (!adresse) lire(`${GEOCODAGE}/reverse?lon=${lieu.lng}&lat=${lieu.lat}&index=address&limit=1`).then((r) => {
-    const a = r.features[0]?.properties;
-    if (a && a.distance < 60 && toit?.id === demande) $("#titre").textContent = a.name;
+  if (!adresse) nommer(identifiants(p.rnb), lieu).then((nom) => {
+    if (nom && toit?.id === demande) $("#titre").textContent = nom;
   }).catch(() => {}); // sans adresse, le titre par défaut suffit
 
   const pro = ACTIVITES.has(toit.usage);

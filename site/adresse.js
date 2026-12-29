@@ -1,0 +1,47 @@
+// Lien entre bâtiments et adresses, d'après le Référentiel national des bâtiments (RNB).
+// L'adresse la plus proche d'un toit est souvent celle du voisin : seul ce lien est fiable.
+
+const RNB = "https://rnb-api.beta.gouv.fr/api/alpha/buildings";
+
+async function lire(url) {
+  const r = await fetch(url, { signal: AbortSignal.timeout(6000) });
+  if (!r.ok) throw new Error(`${url} : ${r.status}`);
+  return r.json();
+}
+
+/** Identifiants RNB d'un bâtiment de la carte, qui peut en réunir plusieurs : « A/B ». */
+export const identifiants = (rnb) => (rnb ?? "").split("/").filter(Boolean);
+
+/** Adresses des bâtiments RNB donnés, sans doublon. Un identifiant sans réponse est ignoré. */
+export async function adressesDe(ids) {
+  const reponses = await Promise.allSettled(ids.slice(0, 5).map((id) => lire(`${RNB}/${id}/`)));
+  const toutes = reponses.flatMap((r) => r.value?.addresses ?? []);
+  return [...new Map(toutes.map((a) => [a.id, a])).values()];
+}
+
+/** Bâtiments RNB d'une adresse de la Base Adresse Nationale : [{ id, point: [lon, lat] }]. */
+export async function batimentsDe(cleBan) {
+  const r = await lire(`${RNB}/address/?${new URLSearchParams({ cle_interop_ban: cleBan })}`);
+  return (r.results ?? []).filter((b) => b.point).map((b) => ({ id: b.rnb_id, point: b.point.coordinates }));
+}
+
+const NUMEROS_MAX = 3; // au-delà, on écrit « 20 à 32 »
+
+/** « 139 Avenue de Saint Simond », « 5, 25 et 29 Rue du Casino »… ou null. Ne garde que la rue la plus représentée. */
+export function libelle(adresses) {
+  const rues = new Map();
+  for (const a of adresses) {
+    if (!a.street) continue;
+    const cle = a.street.toLowerCase();
+    const rue = rues.get(cle) ?? { nom: a.street[0].toUpperCase() + a.street.slice(1), numeros: new Set() };
+    if (a.street_number) rue.numeros.add(`${a.street_number}${a.street_rep ?? ""}`);
+    rues.set(cle, rue);
+  }
+  if (!rues.size) return null;
+  const rue = [...rues.values()].reduce((x, y) => (y.numeros.size > x.numeros.size ? y : x));
+  const n = [...rue.numeros].sort((x, y) => x.localeCompare(y, "fr", { numeric: true }));
+  if (!n.length) return rue.nom;
+  const texte = n.length > NUMEROS_MAX ? `${n[0]} à ${n.at(-1)}`
+    : n.length > 1 ? `${n.slice(0, -1).join(", ")} et ${n.at(-1)}` : n[0];
+  return `${texte} ${rue.nom}`;
+}
