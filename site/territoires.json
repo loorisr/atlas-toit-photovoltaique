@@ -1,5 +1,6 @@
 [
   {"slug": "savoie", "nom": "Savoie", "departements": ["73"], "bornes": [5.62, 45.05, 7.19, 45.94], "donnees": "https://atlas-toit-photovoltaique.s3.fr-par.scw.cloud/savoie/"},
   {"slug": "haute-savoie", "nom": "Haute-Savoie", "departements": ["74"], "bornes": [5.81, 45.68, 7.04, 46.41], "donnees": "https://atlas-toit-photovoltaique.s3.fr-par.scw.cloud/haute-savoie/"},
-  {"slug": "ain", "nom": "Ain", "departements": ["01"], "bornes": [4.73, 45.61, 6.17, 46.52], "donnees": "https://atlas-toit-photovoltaique.s3.fr-par.scw.cloud/ain/"}
+  {"slug": "ain", "nom": "Ain", "departements": ["01"], "bornes": [4.73, 45.61, 6.17, 46.52], "donnees": "https://atlas-toit-photovoltaique.s3.fr-par.scw.cloud/ain/"},
+  {"slug": "isere", "nom": "Isère", "departements": ["38"], "bornes": [4.74, 44.7, 6.36, 45.88], "donnees": "https://atlas-toit-photovoltaique.s3.fr-par.scw.cloud/isere/"}
 ]
