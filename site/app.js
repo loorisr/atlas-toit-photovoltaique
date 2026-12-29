@@ -1,4 +1,5 @@
 import { adressesDe, batimentsDe, commune, departement, identifiants, libelle } from "./adresse.js";
+import { choisirTerritoire } from "./territoire.js";
 import * as maplibre from "./vendor/maplibre-gl.mjs";
 import {
   VOITURE_KWH_KM, bilan, chauffeEau, conseiller, consommation, panManuel, panneaux, pansRetenus, productionPan, rentabilite, repartir, somme,
@@ -24,7 +25,7 @@ const petitEcran = matchMedia("(max-width: 800px)");
 const sansMouvement = matchMedia("(prefers-reduced-motion: reduce)");
 
 let territoires; // tous ceux du site : voir territoires.json
-let territoire; // celui de la page, choisi par « ?territoire= », sinon le premier
+let territoire; // celui de la page
 let eco;
 let carte;
 let toit = null; // toit sélectionné et tout ce qui en découle
@@ -34,7 +35,9 @@ let toit = null; // toit sélectionné et tout ce qui en découle
 async function demarrer() {
   try {
     territoires = await lire("territoires.json");
-    const choix = territoires.find((t) => t.slug === new URLSearchParams(location.search).get("territoire")) ?? territoires[0];
+    const choix = choisirTerritoire(territoires, location.search, location.hash);
+    // Un lien copié doit rouvrir le même territoire
+    if (territoires.length > 1) history.replaceState(history.state, "", `?territoire=${choix.slug}${location.hash}`);
     [territoire, eco] = await Promise.all([lire(`${choix.donnees}territoire.json`), lire("economie.json")]);
     territoire = { ...territoire, slug: choix.slug, donnees: choix.donnees };
   } catch (e) {

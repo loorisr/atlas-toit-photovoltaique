@@ -57,7 +57,7 @@ Le résultat arrive dans `site/data/`, que git ignore. Pour l'afficher, ajoutez 
 { "slug": "savoie", "nom": "Savoie", "departements": ["73"], "donnees": "data/" }
 ```
 
-`donnees` est l'adresse du dossier qui contient `territoire.json` et les archives. `departements` sert à la recherche d'adresse, qui ouvre d'elle-même le bon territoire.
+`donnees` est l'adresse du dossier qui contient `territoire.json` et les archives. `departements` sert à la recherche d'adresse, qui ouvre d'elle-même le bon territoire. `bornes` (ouest, sud, est, nord), facultatif, sert à ouvrir le bon territoire quand un lien n'en nomme aucun.
 
 Mesuré avec 4 cœurs :
 
