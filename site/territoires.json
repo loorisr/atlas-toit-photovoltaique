@@ -1,3 +1,4 @@
 [
-  { "slug": "savoie-haute-savoie", "nom": "Savoie et Haute-Savoie", "departements": ["73", "74"], "donnees": "https://atlas-toit-photovoltaique.s3.fr-par.scw.cloud/savoie-haute-savoie/" }
+  {"slug": "savoie-haute-savoie", "nom": "Savoie et Haute-Savoie", "departements": ["73", "74"], "bornes": [5.62, 45.05, 7.19, 46.41], "donnees": "https://atlas-toit-photovoltaique.s3.fr-par.scw.cloud/savoie-haute-savoie/"},
+  {"slug": "ain", "nom": "Ain", "departements": ["01"], "bornes": [4.73, 45.61, 6.17, 46.52], "donnees": "https://atlas-toit-photovoltaique.s3.fr-par.scw.cloud/ain/"}
 ]

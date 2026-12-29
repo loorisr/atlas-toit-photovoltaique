@@ -149,7 +149,7 @@ a { color: var(--lien); text-underline-offset: 3px; }
 #nombre-valeur { font-size: 1.35rem; font-weight: 650; letter-spacing: -.02em; }
 #installation :focus-visible { outline-color: var(--sur-soleil); }
 #conseil { margin: 0; font-size: .9rem; line-height: 1.4; }
-#ailleurs p { display: flex; flex-wrap: wrap; gap: .4rem; margin: 0 0 1.5rem; }
+#ailleurs p { display: flex; flex-wrap: wrap; gap: .4rem; margin: 0; }
 #ailleurs a { padding: .4rem .75rem; border-radius: 10px; background: var(--fond-2); color: var(--encre); font-size: .925rem; font-weight: 550; text-decoration: none; }
 #ailleurs a:hover { background: var(--trait); }
 #ailleurs [aria-current] { background: var(--encre); color: var(--fond); }
