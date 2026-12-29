@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { adressesDe, batimentsDe, identifiants, libelle } from "../adresse.js";
+import { adressesDe, batimentsDe, commune, departement, identifiants, libelle } from "../adresse.js";
 
 const a = (street_number, street, street_rep = null) => ({ id: `${street_number}${street_rep}${street}`, street_number, street_rep, street });
 
@@ -39,4 +39,10 @@ test("lecture du RNB : doublons retirés, panne partielle ignorée", async (t) =
   assert.equal(libelle(await adressesDe(["A", "B", "PANNE"])), "1 et 3 Rue X");
   assert.deepEqual(await batimentsDe("73008_2020_00139"), [{ id: "A", point: [5.9, 45.7] }]);
   assert.ok(demandes.at(-1).endsWith("/address/?cle_interop_ban=73008_2020_00139"));
+});
+
+test("commune et département d'une adresse, arrondissements compris", () => {
+  assert.deepEqual(["75104", "13201", "13216", "69382"].map(commune), ["75056", "13055", "13055", "69123"]);
+  assert.deepEqual(["13001", "69123", "73008", "38185"].map(commune), ["13001", "69123", "73008", "38185"]);
+  assert.deepEqual(["01004", "2A004", "97411"].map(departement), ["01", "2A", "974"]);
 });

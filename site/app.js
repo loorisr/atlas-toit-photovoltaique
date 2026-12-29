@@ -1,4 +1,4 @@
-import { adressesDe, batimentsDe, identifiants, libelle } from "./adresse.js";
+import { adressesDe, batimentsDe, commune, departement, identifiants, libelle } from "./adresse.js";
 import * as maplibre from "./vendor/maplibre-gl.mjs";
 import {
   VOITURE_KWH_KM, bilan, chauffeEau, conseiller, consommation, panManuel, panneaux, pansRetenus, productionPan, rentabilite, repartir, somme,
@@ -23,7 +23,8 @@ async function lire(url) {
 const petitEcran = matchMedia("(max-width: 800px)");
 const sansMouvement = matchMedia("(prefers-reduced-motion: reduce)");
 
-let territoire;
+let territoires; // tous ceux du site : voir territoires.json
+let territoire; // celui de la page, choisi par « ?territoire= », sinon le premier
 let eco;
 let carte;
 let toit = null; // toit sélectionné et tout ce qui en découle
@@ -32,7 +33,10 @@ let toit = null; // toit sélectionné et tout ce qui en découle
 
 async function demarrer() {
   try {
-    [territoire, eco] = await Promise.all([lire("data/territoire.json"), lire("economie.json")]);
+    territoires = await lire("territoires.json");
+    const choix = territoires.find((t) => t.slug === new URLSearchParams(location.search).get("territoire")) ?? territoires[0];
+    [territoire, eco] = await Promise.all([lire(`${choix.donnees}territoire.json`), lire("economie.json")]);
+    territoire = { ...territoire, slug: choix.slug, donnees: choix.donnees };
   } catch (e) {
     annoncer("Les fichiers du dossier data/ manquent. Lancez l’outil de calcul pour les produire.", true);
     throw e;
@@ -83,6 +87,15 @@ function afficherTerritoire() {
     if (petitEcran.matches) scrollTo({ top: 0 });
     carte.fitBounds([[o, sud], [e, n]], { padding: 24, animate: !sansMouvement.matches });
   });
+  $("#ailleurs").hidden = territoires.length < 2;
+  $("#ailleurs p").replaceChildren(...territoires.map((t) => {
+    const a = document.createElement("a");
+    a.href = `?territoire=${t.slug}`;
+    a.textContent = t.nom;
+    if (t.slug === territoire.slug) a.setAttribute("aria-current", "page");
+    return a;
+  }));
+
   const date = new Date(territoire.date).toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" });
   $("#mise-a-jour").textContent = `Calcul du ${date}. Hypothèses économiques : ${eco.date}.`;
 
@@ -132,7 +145,7 @@ function brancherArchives() {
     // `debuts` donne la première tuile racine de chaque archive ; la vue d'ensemble est dans la première
     const id = z >= racine ? pmtiles.zxyToTileId(racine, x >> (z - racine), y >> (z - racine)) : 0;
     const cle = `${nom}-${debuts.findLastIndex((d) => d <= id)}`;
-    if (!ouvertes.has(cle)) ouvertes.set(cle, new pmtiles.PMTiles(new URL(`data/${cle}.pmtiles`, location.href).href));
+    if (!ouvertes.has(cle)) ouvertes.set(cle, new pmtiles.PMTiles(new URL(`${territoire.donnees}${cle}.pmtiles`, location.href).href));
     const tuile = await ouvertes.get(cle).getZxy(z, x, y, annulation.signal);
     return { data: tuile ? new Uint8Array(tuile.data) : nom === "batiments" ? new Uint8Array() : null };
   });
@@ -323,7 +336,12 @@ function brancherRecherche() {
   const champ = $("#adresse");
   const liste = $("#propositions");
   const codes = new Set(territoire.communes.map((c) => c.code));
-  const departements = new Set([...codes].map((c) => c.slice(0, c.startsWith("97") ? 3 : 2)));
+  // Territoire d'une adresse : celui de la page d'abord, puis les autres départements du site
+  const territoireDe = (f) => {
+    const code = commune(f.properties.citycode);
+    return codes.has(code) ? territoire : territoires.find((t) => t.slug !== territoire.slug && t.departements.includes(departement(code)));
+  };
+  const departements = new Set([...[...codes].map(departement), ...territoires.flatMap((t) => t.departements)]);
   let resultats = [];
   let actif = -1;
   let attente;
@@ -345,7 +363,7 @@ function brancherRecherche() {
     p.set("depcode", [...departements].join(",")); // sinon, les homonymes du reste de la France prennent toute la place
     const r = await lire(`${GEOCODAGE}/search?${p}`);
     if (moi !== numero) return;
-    resultats = r.features.filter((f) => codes.has(f.properties.citycode)).slice(0, 6);
+    resultats = r.features.filter(territoireDe).slice(0, 6);
     liste.replaceChildren(...resultats.map((f, i) => {
       const li = document.createElement("li");
       li.id = `proposition-${i}`;
@@ -357,7 +375,7 @@ function brancherRecherche() {
     liste.hidden = !resultats.length;
     champ.setAttribute("aria-expanded", String(resultats.length > 0));
     surligner(-1);
-    annoncer(resultats.length ? "" : `Aucune adresse trouvée dans ce territoire (${territoire.nom}).`);
+    annoncer(resultats.length ? "" : `Aucune adresse trouvée dans les départements de l’atlas : ${new Intl.ListFormat("fr").format(territoires.map((t) => t.nom))}.`);
   }
   const chercherSansEchec = () => chercher().catch(() => {
     annoncer("La recherche d’adresse ne répond pas. Vous pouvez naviguer directement sur la carte.");
@@ -370,6 +388,12 @@ function brancherRecherche() {
     fermer();
     champ.blur();
     annoncer("");
+    const la = territoireDe(f);
+    if (la !== territoire) {
+      sessionStorage.setItem("adresse", JSON.stringify(f)); // effacé dès l'arrivée ; ne passe pas par l'adresse de la page
+      location.assign(`?territoire=${la.slug}`);
+      return;
+    }
     if (petitEcran.matches) scrollTo({ top: 0 });
     const precis = f.properties.type === "housenumber";
     const [lng, lat] = f.geometry.coordinates;
@@ -405,6 +429,10 @@ function brancherRecherche() {
     const f = resultats[Math.max(actif, 0)];
     if (f) aller(f);
   });
+
+  const venue = sessionStorage.getItem("adresse"); // choisie depuis un autre territoire
+  sessionStorage.removeItem("adresse");
+  if (venue) carte.once("load", () => aller(JSON.parse(venue)));
 }
 
 // ---------------------------------------------------------------- Toit choisi

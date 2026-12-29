@@ -25,6 +25,11 @@ export async function batimentsDe(cleBan) {
   return (r.results ?? []).filter((b) => b.point).map((b) => ({ id: b.rnb_id, point: b.point.coordinates }));
 }
 
+/** Commune d'un code INSEE d'arrondissement (Paris, Marseille, Lyon) ; les autres codes ne changent pas. */
+export const commune = (code) => ({ 751: "75056", 132: "13055" })[code.slice(0, 3)] ?? (code.startsWith("6938") ? "69123" : code);
+
+export const departement = (code) => code.slice(0, code.startsWith("97") ? 3 : 2);
+
 const NUMEROS_MAX = 3; // au-delà, on écrit « 20 à 32 »
 
 /** « 139 Avenue de Saint Simond », « 5, 25 et 29 Rue du Casino »… ou null. Ne garde que la rue la plus représentée. */
