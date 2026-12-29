@@ -13,6 +13,9 @@ export const VOITURE_KWH_KM = 0.2;
 const rad = Math.PI / 180;
 export const somme = (t) => t.reduce((a, b) => a + b, 0);
 
+/** Surfaces [très appropriée, appropriée, peu appropriée] d'un ensemble de communes, dans l'ordre de leurs `classes`. */
+export const surfacesParClasse = (communes) => [0, 1, 2].map((k) => somme(communes.map((c) => c.classes[k])));
+
 /** Azimut (radians depuis le nord) et sinus de la hauteur du soleil. Mêmes formules que l'outil. */
 export function soleil(jour, heureUtc, lat, lon) {
   const g = (2 * Math.PI * (jour - 1 + (heureUtc - 12) / 24)) / 365;

@@ -2,7 +2,7 @@ import { adressesDe, batimentsDe, commune, departement, identifiants, libelle } 
 import { choisirTerritoire } from "./territoire.js";
 import * as maplibre from "./vendor/maplibre-gl.mjs";
 import {
-  VOITURE_KWH_KM, bilan, chauffeEau, conseiller, consommation, panManuel, panneaux, pansRetenus, productionPan, rentabilite, repartir, somme,
+  VOITURE_KWH_KM, bilan, chauffeEau, conseiller, consommation, panManuel, panneaux, pansRetenus, productionPan, rentabilite, repartir, somme, surfacesParClasse,
 } from "./simulateur.js";
 
 const $ = (s) => document.querySelector(s);
@@ -68,7 +68,7 @@ function afficherTerritoire() {
     [nombre(total("kwc") / 1000), "MWc", "installables"],
     [nombre(total("mwh") / 1000), "GWh", "possibles par an"],
   ]);
-  const parts = [2, 1, 0].map((k) => somme(c.map((v) => v.classes[k])));
+  const parts = surfacesParClasse(c);
   $("#ensemble").innerHTML = barreDeClasses(parts, (v) => `${nombre((100 * v) / somme(parts))} %`);
 
   const tri = [...c].sort((x, y) => y.mwh - x.mwh);

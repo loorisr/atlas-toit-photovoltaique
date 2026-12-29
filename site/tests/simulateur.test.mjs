@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
   JOURS, VOITURE_KWH_KM, bilan, chauffeEau, conseiller, consommation, cout, hauteurHorizon, panManuel, panneaux, pansRetenus, productionPan, rentabilite,
-  repartir, soleil, somme,
+  repartir, soleil, somme, surfacesParClasse,
 } from "../simulateur.js";
 
 const eco = JSON.parse(readFileSync(new URL("../economie.json", import.meta.url)));
@@ -187,4 +187,8 @@ test("les pans peu ensoleillés ne sont équipés que sur demande, et en dernier
   assert.deepEqual(pansRetenus(pans, true).map((p) => p.n), [5, 8, 0]);
   assert.equal(pans[1].n, 8);
   assert.deepEqual(repartir(pansRetenus(pans, true), 7), [5, 2, 0]);
+});
+
+test("le bilan d'un territoire garde l'ordre des classes : la plus ensoleillée d'abord", () => {
+  assert.deepEqual(surfacesParClasse([{ classes: [30, 20, 1] }, { classes: [10, 5, 2] }]), [40, 25, 3]);
 });
