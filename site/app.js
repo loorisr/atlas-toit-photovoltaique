@@ -157,6 +157,7 @@ function creerCarte() {
     hash: "carte",
     maxBounds: [[o - 1.5, s - 1], [e + 1.5, n + 1]],
     maxZoom: 21,
+    minZoom: territoire.archives.batiments.zooms[0], // en dessous, plus aucun toit ne s’affiche
     pitchWithRotate: false,
     canvasContextAttributes: { preserveDrawingBuffer: true, antialias: true },
     attributionControl: { compact: true },

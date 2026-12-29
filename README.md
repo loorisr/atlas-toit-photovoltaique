@@ -50,17 +50,21 @@ La commande enchaîne `telecharger`, `calculer` et `publier`, qui existent aussi
 
 Mesuré avec 4 cœurs :
 
-| | Grand Lac | Savoie |
-|---|---|---|
-| Communes | 28 | 273 |
-| Bâtiments analysés | 35 135 | 248 532 |
-| `telecharger` | 4 min 30 | environ 1 h 15 (*) |
-| `calculer` | 2 min | 30 min, dont une partie à attendre le téléchargement |
-| `publier` | 1 min | 13 min |
-| Cache | 3 Go | 42 Go |
-| `site/data/` | 28 Mo | 174 Mo |
+| | Grand Lac | Savoie | Savoie et Haute-Savoie |
+|---|---|---|---|
+| Communes | 28 | 273 | 552 |
+| Bâtiments analysés | 35 135 | 248 532 | 625 349 |
+| `telecharger` | 4 min 30 | environ 1 h 15 (*) | environ 3 h avec le calcul (**) |
+| `calculer` | 2 min | 30 min, dont une partie à attendre le téléchargement | compris ci-dessus |
+| `publier` | 1 min | 13 min | 32 min |
+| Cache | 3 Go | 42 Go | une centaine de Go (**) |
+| `site/data/` | 28 Mo | 174 Mo | 504 Mo |
 
 (*) Avec deux téléchargements en parallèle : le service de l'IGN met 5 à 7 secondes par dalle de 1 km², et c'est lui qui fixe la durée. Prévoyez environ 2 h avec la seule commande `telecharger`.
+
+(**) Calculé au fil de l'eau : chaque relevé laser a été effacé une fois sa dalle calculée, pour ne pas garder tout le cache. La commande `tout` conserve les relevés : la taille indiquée est une estimation.
+
+GitHub Pages limite un site à 1 Go : un territoire de trois ou quatre départements demandera un autre hébergement.
 
 ## Mettre en ligne
 
@@ -95,7 +99,7 @@ Un bâtiment sans résultat reste cliquable : trop récent pour le relevé laser
 - Une antenne, un câble ou un mât fin échappe en général au relevé laser : son ombre n'est pas comptée.
 - Un panneau à moitié à l'ombre perd en réalité un peu plus que la moitié de sa production : cette perte électrique n'est pas comptée.
 - Les arbres sont opaques toute l'année, ce qui pénalise un peu les toits bordés de feuillus en hiver.
-- Le climat est le même dans toute une commune. En Savoie, il change de 0,3 % en général entre deux communes voisines, et de 4 % au plus.
+- Le climat est le même dans toute une commune. En Savoie et Haute-Savoie, il change de 0,3 % en général entre deux communes voisines, et de 8 % au plus.
 - Pour la saisie manuelle d'un toit, le site prend le point climatique le plus proche, sans mélange.
 - En altitude, la neige posée sur les panneaux n'est pas comptée, et le satellite peut la prendre pour des nuages : l'hiver y est moins fiable.
 - Les pertes de production sont forfaitaires (20 %).
