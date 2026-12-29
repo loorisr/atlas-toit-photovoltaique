@@ -4,5 +4,6 @@
   {"slug": "ain", "nom": "Ain", "departements": ["01"], "bornes": [4.73, 45.61, 6.17, 46.52], "donnees": "https://atlas-toit-photovoltaique.s3.fr-par.scw.cloud/ain/"},
   {"slug": "isere", "nom": "Isère", "departements": ["38"], "bornes": [4.74, 44.7, 6.36, 45.88], "donnees": "https://atlas-toit-photovoltaique.s3.fr-par.scw.cloud/isere/"},
   {"slug": "rhone", "nom": "Rhône", "departements": ["69"], "bornes": [4.24, 45.45, 5.16, 46.31], "donnees": "https://atlas-toit-photovoltaique.s3.fr-par.scw.cloud/rhone/"},
-  {"slug": "alpes-maritimes", "nom": "Alpes-Maritimes", "departements": ["06"], "bornes": [6.64, 43.48, 7.72, 44.36], "donnees": "https://atlas-toit-photovoltaique.s3.fr-par.scw.cloud/alpes-maritimes/"}
+  {"slug": "alpes-maritimes", "nom": "Alpes-Maritimes", "departements": ["06"], "bornes": [6.64, 43.48, 7.72, 44.36], "donnees": "https://atlas-toit-photovoltaique.s3.fr-par.scw.cloud/alpes-maritimes/"},
+  {"slug": "bouches-du-rhone", "nom": "Bouches-du-Rhône", "departements": ["13"], "bornes": [4.23, 43.16, 5.81, 43.92], "donnees": "https://atlas-toit-photovoltaique.s3.fr-par.scw.cloud/bouches-du-rhone/"}
 ]
