@@ -150,7 +150,8 @@ def _altitudes(couche: str, x0: float, y0: float, x1: float, y1: float, pas: flo
             "HEIGHT": hauteur,
             "FORMAT": "image/x-bil;bits=32",
         },
-        delai=180,
+        # L'IGN laisse parfois une requête sans réponse pendant une minute : mieux vaut alors la refaire
+        delai=15 + round(2e-6 * largeur * hauteur),
     )
     if len(r.content) != 4 * largeur * hauteur:
         raise RuntimeError(f"Réponse inattendue du WMS pour {couche} : {r.content[:200]!r}")
