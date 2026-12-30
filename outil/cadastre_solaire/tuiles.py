@@ -23,7 +23,11 @@ ZOOM_RACINE = 14  # unité de travail (environ 1,7 km)
 ZOOM_RASTER = 17  # en tuiles de 512 px : 0,42 m par pixel à 46° nord
 ZOOM_VECTEUR = (13, 16)
 ZOOM_POINTS = (7, 12)  # vue d'ensemble : un point par toit
+ZOOM_FICHES = 17  # détail des bâtiments, lu au clic : environ 200 m de côté à 46° nord
 TAILLE_ARCHIVE = 45_000_000  # octets : GitHub refuse les fichiers de plus de 100 Mo et avertit dès 50
+# Une fiche est rangée dans chaque tuile que touche le rectangle englobant du bâtiment. Le site la cherche au milieu
+# de la forme affichée, arrondie à 15 cm et parfois coupée au bord d'une tuile : ce milieu y est toujours.
+MARGE_FICHES = 0.5
 COTE = 512
 MONDE = 20037508.342789244
 L93_VERS_WEB = Transformer.from_crs(2154, 3857, always_xy=True)
@@ -140,8 +144,21 @@ def identifiant(cleabs: str) -> int:
     return int(cleabs) if cleabs.isdigit() else zlib.crc32(cleabs.encode()) + 2**40
 
 
-def vecteurs_racine(resultats: Path, x: int, y: int, optimum: float, seuils: tuple[float, float]) -> list[tuple[int, bytes]]:
-    """Toutes les tuiles vectorielles sous une tuile de zoom 13."""
+def fiche(b: dict) -> dict:
+    """Ce que le site ne lit qu'au clic sur un bâtiment."""
+    f = {"n": b["panneaux"], "motif": b["motif"], "u": b["usage"] or "", "s": b["surface"], "co": b["commune"],
+         "cl": b["classes"], "pans": b["pans"]}
+    return f | {"h": b["horizon"]} if b["motif"] else f
+
+
+def coder_fiches(fiches: dict[int, dict]) -> bytes:
+    """Tuile de fiches : un objet JSON, dont les clés sont les identifiants des bâtiments."""
+    return gzip.compress(json.dumps(fiches, ensure_ascii=False, separators=(",", ":")).encode(), 9, mtime=0)
+
+
+def vecteurs_racine(resultats: Path, x: int, y: int, optimum: float,
+                    seuils: tuple[float, float]) -> tuple[list[tuple[int, bytes]], list[tuple[int, bytes]]]:
+    """Toutes les tuiles vectorielles, puis toutes les tuiles de fiches, sous une tuile de zoom 13."""
     emprise = tuile_vers_web(ZOOM_VECTEUR[0], x, y)
     coins = WEB_VERS_L93.transform([emprise[0], emprise[0], emprise[2], emprise[2]],
                                    [emprise[1], emprise[3], emprise[1], emprise[3]])
@@ -154,7 +171,7 @@ def vecteurs_racine(resultats: Path, x: int, y: int, optimum: float, seuils: tup
                     geos.append(shapely.from_wkb(bytes.fromhex(b["geo"])))
                     attributs.append(b)
     if not geos:
-        return []
+        return [], []
     geos = shapely.transform(np.array(geos, object), L93_VERS_WEB.transform, interleaved=False)
     arbre = shapely.STRtree(geos)
     sortie = []
@@ -175,14 +192,9 @@ def vecteurs_racine(resultats: Path, x: int, y: int, optimum: float, seuils: tup
                         continue
                     part = b["irr"] / optimum
                     classe = -1 if b["motif"] else 2 if part >= seuils[1] else 1 if part >= seuils[0] else 0
-                    a = {"c": classe, "n": b["panneaux"]}
-                    if detail:
-                        a |= {"motif": b["motif"], "u": b["usage"] or "", "s": b["surface"], "co": b["commune"],
-                              "rnb": b["rnb"] or "",
-                              "cl": json.dumps(b["classes"], separators=(",", ":")),
-                              "pans": json.dumps(b["pans"], separators=(",", ":"))}
-                        if b["motif"]:
-                            a["h"] = b["horizon"]
+                    a = {"c": classe}
+                    if detail:  # de quoi reconnaître le bâtiment d'une adresse
+                        a |= {"s": b["surface"], "rnb": b["rnb"] or ""}
                     objets.append({"geometry": g, "properties": a, "id": identifiant(b["id"])})
                 if objets:
                     donnees = mapbox_vector_tile.encode(
@@ -190,7 +202,15 @@ def vecteurs_racine(resultats: Path, x: int, y: int, optimum: float, seuils: tup
                         default_options={"quantize_bounds": bornes, "extents": 4096},
                     )
                     sortie.append((zxy_to_tileid(z, tx, ty), gzip.compress(donnees, 9, mtime=0)))
-    return sortie
+    fiches = []
+    d = ZOOM_FICHES - ZOOM_VECTEUR[0]
+    for tx in range(x << d, (x + 1) << d):
+        for ty in range(y << d, (y + 1) << d):
+            ici = arbre.query(shapely.box(*tuile_vers_web(ZOOM_FICHES, tx, ty)).buffer(MARGE_FICHES))
+            if len(ici):
+                tuile = {identifiant(attributs[n]["id"]): fiche(attributs[n]) for n in sorted(ici)}
+                fiches.append((zxy_to_tileid(ZOOM_FICHES, tx, ty), coder_fiches(tuile)))
+    return sortie, fiches
 
 
 def points(resultats: Path, optimum: float, seuils: tuple[float, float]) -> list[tuple[int, bytes]]:
@@ -228,6 +248,18 @@ def points(resultats: Path, optimum: float, seuils: tuple[float, float]) -> list
 
 
 # --- Archives ----------------------------------------------------------------
+
+
+def ecrire_territoire(fichier: Path, donnees: dict) -> int:
+    """Écrit `territoire.json` compressé : un stockage de fichiers ne compresse pas lui-même. Le site le reconnaît."""
+    octets = gzip.compress(json.dumps(donnees, ensure_ascii=False, separators=(",", ":")).encode(), 9, mtime=0)
+    fichier.write_bytes(octets)
+    return len(octets)
+
+
+def lire_territoire_publie(fichier: Path) -> dict:
+    octets = fichier.read_bytes()
+    return json.loads(gzip.decompress(octets) if octets[:2] == b"\x1f\x8b" else octets)
 
 
 def ecrire_archives(dossier: Path, nom: str, tuiles: list[tuple[int, bytes]], genre: str, zooms: tuple[int, int],
@@ -276,8 +308,8 @@ def ecrire_pmtiles(chemin: Path, tuiles: list[tuple[int, bytes]], genre: str, zo
             ]
         w.finalize(
             {
-                "tile_type": TileType.MVT if genre == "vecteur" else TileType.WEBP,
-                "tile_compression": Compression.GZIP if genre == "vecteur" else Compression.NONE,
+                "tile_type": {"vecteur": TileType.MVT, "raster": TileType.WEBP, "fiches": TileType.UNKNOWN}[genre],
+                "tile_compression": Compression.NONE if genre == "raster" else Compression.GZIP,
                 "min_zoom": zooms[0], "max_zoom": zooms[1],
                 "min_lon_e7": ouest, "min_lat_e7": sud, "max_lon_e7": est, "max_lat_e7": nord,
                 "center_zoom": zooms[0],

@@ -15,10 +15,14 @@ const MOIS = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", 
 const GEOCODAGE = "https://data.geopf.fr/geocodage";
 const ZOOM_DETAIL = 16;
 
+/** Lit un fichier JSON, compressé ou non : un stockage de fichiers ne compresse pas lui-même ce qu'il envoie. */
 async function lire(url) {
   const r = await fetch(url);
   if (!r.ok) throw new Error(`${url} : ${r.status}`);
-  return r.json();
+  const contenu = await r.blob();
+  const [a, b] = new Uint8Array(await contenu.slice(0, 2).arrayBuffer());
+  const gzip = a === 0x1f && b === 0x8b;
+  return new Response(gzip ? contenu.stream().pipeThrough(new DecompressionStream("gzip")) : contenu).json();
 }
 
 const petitEcran = matchMedia("(max-width: 800px)");
@@ -138,20 +142,36 @@ function wmts(couche, format) {
     + `&LAYER=${couche}&FORMAT=${format}&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}`;
 }
 
-/** Source de carte répartie en plusieurs archives, pour que chacune reste assez petite pour l'hébergeur. */
+const ouvertes = new Map();
+
+/** Tuile d'une source répartie en plusieurs archives, pour que chacune reste assez petite pour l'hébergeur. */
+function lireTuile(nom, z, x, y, signal) {
+  const { racine, debuts } = territoire.archives[nom];
+  // `debuts` donne la première tuile racine de chaque archive ; la vue d'ensemble est dans la première
+  const id = z >= racine ? pmtiles.zxyToTileId(racine, x >> (z - racine), y >> (z - racine)) : 0;
+  const cle = `${nom}-${debuts.findLastIndex((d) => d <= id)}`;
+  if (!ouvertes.has(cle)) ouvertes.set(cle, new pmtiles.PMTiles(new URL(`${territoire.donnees}${cle}.pmtiles`, location.href).href));
+  return ouvertes.get(cle).getZxy(z, x, y, signal);
+}
+
 function brancherArchives() {
-  const ouvertes = new Map();
   maplibre.addProtocol("mosaique", async ({ url }, annulation) => {
     const [, nom, ...zxy] = url.match(/^mosaique:\/\/(\w+)\/(\d+)\/(\d+)\/(\d+)$/);
-    const [z, x, y] = zxy.map(Number);
-    const { racine, debuts } = territoire.archives[nom];
-    // `debuts` donne la première tuile racine de chaque archive ; la vue d'ensemble est dans la première
-    const id = z >= racine ? pmtiles.zxyToTileId(racine, x >> (z - racine), y >> (z - racine)) : 0;
-    const cle = `${nom}-${debuts.findLastIndex((d) => d <= id)}`;
-    if (!ouvertes.has(cle)) ouvertes.set(cle, new pmtiles.PMTiles(new URL(`${territoire.donnees}${cle}.pmtiles`, location.href).href));
-    const tuile = await ouvertes.get(cle).getZxy(z, x, y, annulation.signal);
+    const tuile = await lireTuile(nom, ...zxy.map(Number), annulation.signal);
     return { data: tuile ? new Uint8Array(tuile.data) : nom === "batiments" ? new Uint8Array() : null };
   });
+}
+
+/** Tout ce qu'on sait d'un bâtiment de la carte. Le détail de ses pans n'est téléchargé qu'ici, au clic. */
+async function lireFiche(f) {
+  const p = f.properties;
+  if (p.pans) return { ...p, cl: JSON.parse(p.cl), pans: JSON.parse(p.pans) }; // données d'avant la commande `alleger`
+  const [z] = territoire.archives.fiches.zooms;
+  const { x, y } = maplibre.MercatorCoordinate.fromLngLat(milieu(f));
+  const tuile = await lireTuile("fiches", z, Math.floor(x * 2 ** z), Math.floor(y * 2 ** z));
+  const fiche = JSON.parse(new TextDecoder().decode(tuile.data))[f.id];
+  if (!fiche) throw new Error(`Bâtiment ${f.id} : pas de fiche`);
+  return { ...p, ...fiche };
 }
 
 function creerCarte() {
@@ -323,9 +343,9 @@ function batimentRnb(ids) {
 /** Va à un point et ouvre le toit qui porte un des identifiants `rnb`, sinon le plus proche dans `marge` pixels. */
 function allerA(lngLat, zoom, marge = 4, adresse, rnb = []) {
   return new Promise((fini) => {
-    carte.once("moveend", () => carte.once("idle", () => {
+    carte.once("moveend", () => carte.once("idle", async () => {
       const f = batimentRnb(rnb) ?? batimentProche(carte.project(lngLat), marge);
-      if (f) choisir(f, undefined, adresse);
+      if (f) await choisir(f, undefined, adresse);
       fini(Boolean(f));
     }));
     carte.flyTo({ center: lngLat, zoom, duration: sansMouvement.matches ? 0 : 1600 });
@@ -458,8 +478,13 @@ function milieu(f) {
   return { lng: (Math.min(...lons) + Math.max(...lons)) / 2, lat: (Math.min(...lats) + Math.max(...lats)) / 2 };
 }
 
-function marquer(id, choisi) {
-  carte.setFeatureState({ source: "batiments", sourceLayer: "batiments", id }, { choisi });
+let marque = null;
+/** Entoure un seul bâtiment, ou aucun si `id` est nul. */
+function marquer(id) {
+  for (const [cle, choisi] of [[marque, false], [id, true]]) {
+    if (cle !== null) carte.setFeatureState({ source: "batiments", sourceLayer: "batiments", id: cle }, { choisi });
+  }
+  marque = id;
 }
 
 const PAS_DE_RESULTAT = {
@@ -476,19 +501,30 @@ async function nommer(rnb, lieu) {
   return a && a.distance < 60 ? a.street ?? null : null;
 }
 
-function choisir(f, nombreVoulu, adresse) {
-  if (toit) marquer(toit.id, false);
-  const p = f.properties;
+let clics = 0; // numéro du dernier toit demandé
+
+async function choisir(f, nombreVoulu, adresse) {
+  const moi = ++clics;
+  marquer(f.id); // tout de suite : la fiche peut se faire attendre
+  let p;
+  try {
+    p = await lireFiche(f);
+  } catch (e) {
+    if (moi !== clics) return;
+    marquer(toit?.id ?? null);
+    annoncer("Le détail de ce toit n’a pas pu être chargé. Réessayez dans un instant.");
+    console.error(e);
+    return;
+  }
+  if (moi !== clics) return; // un autre toit a été choisi entre-temps
   const lieu = milieu(f);
-  toit = { id: f.id, lieu, surface: p.s, classes: JSON.parse(p.cl), usage: p.u, motif: p.motif, horizon: p.h ?? "", coutSaisi: null };
+  toit = { id: f.id, lieu, surface: p.s, classes: p.cl, usage: p.u, motif: p.motif, horizon: p.h ?? "", coutSaisi: null };
   toit.commune = territoire.communes.find((c) => c.code === p.co);
   toit.zone = { ...territoire, ...territoire.zones[toit.commune.zone] }; // soleil et climat du secteur
-  marquer(f.id, true);
 
   $("#titre").textContent = adresse ?? "Votre toit";
-  const demande = f.id;
   if (!adresse) nommer(identifiants(p.rnb), lieu).then((nom) => {
-    if (nom && toit?.id === demande) $("#titre").textContent = nom;
+    if (nom && toit?.id === f.id) $("#titre").textContent = nom;
   }).catch(() => {}); // sans adresse, le titre par défaut suffit
 
   const pro = ACTIVITES.has(toit.usage);
@@ -514,7 +550,7 @@ function choisir(f, nombreVoulu, adresse) {
     $("#m-surface").value = Math.max(5, Math.round(toit.surface / 2));
     simulerManuel(nombreVoulu);
   } else {
-    toit.tousLesPans = JSON.parse(p.pans);
+    toit.tousLesPans = p.pans;
     const autres = toit.tousLesPans.filter((pan) => pan.f);
     afficherClasses(p.n, autres.length > 0);
     $("#autres-pans").hidden = !autres.length;
@@ -586,7 +622,8 @@ function equiper(pans, nombreVoulu) {
 }
 
 function quitter() {
-  if (toit) marquer(toit.id, false);
+  clics++; // une fiche encore en route ne doit pas rouvrir le volet
+  marquer(null);
   toit = null;
   dessinerPanneaux([]);
   $("#resultat").hidden = true;

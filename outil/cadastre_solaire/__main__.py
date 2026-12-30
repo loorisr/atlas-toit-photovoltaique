@@ -18,7 +18,7 @@ import numpy as np
 import shapely
 from shapely.geometry import mapping, shape
 
-from . import calcul, soleil, sources, tuiles
+from . import alleger, calcul, soleil, sources, tuiles
 from .config import Territoire, lire_territoire
 
 ATTRIBUTION = "Potentiel solaire calculé d'après LiDAR HD et BD TOPO® © IGN, rayonnement © EUMETSAT SARAH-3, relief © Copernicus"
@@ -149,14 +149,16 @@ class Projet:
                  for x, y in tuiles.tuiles_couvrant(web, tuiles.ZOOM_RACINE)]
             v = [pool.submit(tuiles.vecteurs_racine, self.resultats, x, y, ctx.optimum, seuils)
                  for x, y in tuiles.tuiles_couvrant(web, tuiles.ZOOM_VECTEUR[0])]
-            v.append(pool.submit(tuiles.points, self.resultats, ctx.optimum, seuils))
-            _suivre("tuiles", r + v, len(r) + len(v))
+            ensemble = pool.submit(tuiles.points, self.resultats, ctx.optimum, seuils)
+            _suivre("tuiles", [*r, *v, ensemble], len(r) + len(v) + 1)
         archives = {}
-        for nom, taches, genre, zooms, racine in (
-            ("potentiel", r, "raster", (tuiles.ZOOM_RACINE, tuiles.ZOOM_RASTER), tuiles.ZOOM_RACINE),
-            ("batiments", v, "vecteur", (tuiles.ZOOM_POINTS[0], tuiles.ZOOM_VECTEUR[1]), tuiles.ZOOM_VECTEUR[0]),
+        for nom, lots, genre, zooms, racine in (
+            ("potentiel", [t.result() for t in r], "raster", (tuiles.ZOOM_RACINE, tuiles.ZOOM_RASTER), tuiles.ZOOM_RACINE),
+            ("batiments", [ensemble.result(), *(t.result()[0] for t in v)], "vecteur",
+             (tuiles.ZOOM_POINTS[0], tuiles.ZOOM_VECTEUR[1]), tuiles.ZOOM_VECTEUR[0]),
+            ("fiches", [t.result()[1] for t in v], "fiches", (tuiles.ZOOM_FICHES,) * 2, tuiles.ZOOM_VECTEUR[0]),
         ):
-            liste = [t for tache in taches for t in tache.result()]
+            liste = [t for lot in lots for t in lot]
             if not liste:
                 raise SystemExit("Aucun résultat à publier : lancez d'abord `calculer`.")
             debuts = tuiles.ecrire_archives(self.site, nom, liste, genre, zooms, racine, bornes, ATTRIBUTION)
@@ -219,7 +221,7 @@ class Projet:
             "contour": mapping(contour),
         }
         fichier = self.site / "territoire.json"
-        fichier.write_text(json.dumps(donnees, ensure_ascii=False, separators=(",", ":")), encoding="utf8")
+        tuiles.ecrire_territoire(fichier, donnees)
         print(f"  {fichier} : {sum(l['batiments'] for l in bilan.values())} bâtiments")
 
 
@@ -249,12 +251,19 @@ def main(arguments: list[str] | None = None) -> None:
         s.add_argument("--cache", type=Path, default=Path("cache"))
         s.add_argument("--sortie", type=Path, default=Path("../site/data"), help="dossier de données du site")
         s.add_argument("--processus", type=int, default=multiprocessing.cpu_count())
+    s = sous.add_parser("alleger", help="convertit sur place des données publiées avant la séparation des fiches")
+    s.add_argument("dossier", type=Path, nargs="+", help="dossier qui contient territoire.json")
+    s.add_argument("--processus", type=int, default=multiprocessing.cpu_count())
     s = sous.add_parser("servir", help="sert le site en local")
     s.add_argument("dossier", type=Path, nargs="?", default=Path("../site"))
     s.add_argument("--port", type=int, default=8000)
     o = a.parse_args(arguments)
     if o.commande == "servir":
         return servir(o.dossier, o.port)
+    if o.commande == "alleger":
+        for dossier in o.dossier:
+            alleger.alleger(dossier, o.processus)
+        return
     projet = Projet(lire_territoire(o.territoire), o.cache, o.sortie, o.processus)
     for etape in ("telecharger", "calculer", "publier"):
         if o.commande in (etape, "tout"):

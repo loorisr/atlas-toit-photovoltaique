@@ -11,7 +11,7 @@ import shapely
 from pmtiles.reader import MmapSource, Reader, all_tiles
 from test_calcul import LAT, LON, climat  # noqa: F401 (fixture)
 
-from cadastre_solaire import calcul, soleil, sources, tuiles
+from cadastre_solaire import alleger, calcul, soleil, sources, tuiles
 from cadastre_solaire.config import Parametres, lire_territoire
 
 KX, KY = 926, 6514
@@ -162,7 +162,7 @@ def test_publication_relue(dalle, tmp_path):
     (x, y), = tuiles.tuiles_couvrant(boite, 14)
     images = tuiles.raster_racine(tmp_path / "r", x, y, table)
     (x, y), = tuiles.tuiles_couvrant(boite, 13)
-    vecteurs = tuiles.vecteurs_racine(tmp_path / "r", x, y, ctx.optimum, (0.7, 0.8))
+    vecteurs, fiches = tuiles.vecteurs_racine(tmp_path / "r", x, y, ctx.optimum, (0.7, 0.8))
     bornes = (5.8, 45.6, 6.0, 45.8)
     tuiles.ecrire_pmtiles(tmp_path / "i.pmtiles", images, "raster", (14, 17), bornes, "test")
     tuiles.ecrire_pmtiles(tmp_path / "v.pmtiles", vecteurs, "vecteur", (13, 16), bornes, "test")
@@ -176,11 +176,69 @@ def test_publication_relue(dalle, tmp_path):
         (x, y), = tuiles.tuiles_couvrant(boite, 16)
         t = mapbox_vector_tile.decode(gzip.decompress(Reader(source).get(16, x, y)))
     maison = next(o for o in t["batiments"]["features"] if o["id"] == 42)
-    assert len(json.loads(maison["properties"]["pans"])) == 2 and maison["properties"]["motif"] == ""
-    assert "h" not in maison["properties"]
-    recent = next(o for _, v in vecteurs for o in mapbox_vector_tile.decode(gzip.decompress(v))["batiments"]["features"]
-                  if o["id"] == 43 and "pans" in o["properties"])
-    assert recent["properties"]["h"] == "#" * 60
+    assert set(maison["properties"]) == {"c", "s", "rnb"}  # le reste se lit au clic
+    lues = {}
+    for _, tuile in fiches:
+        lues |= json.loads(gzip.decompress(tuile))
+    assert lues["42"]["pans"] == resultat[0][0]["pans"] and lues["42"]["motif"] == "" and "h" not in lues["42"]
+    assert lues["43"]["motif"] == "recent" and lues["43"]["h"] == "#" * 60
+
+
+def rectangle(x, y, z, a, b, c, d):
+    """Rectangle placé dans une tuile, en part de son côté."""
+    x0, y0, x1, y1 = tuiles.tuile_vers_web(z, x, y)
+    return shapely.box(x0 + a * (x1 - x0), y0 + b * (y1 - y0), x0 + c * (x1 - x0), y0 + d * (y1 - y0))
+
+
+def test_alleger(tmp_path):
+    """Des données de l'ancien format gardent leurs formes, et le site trouve chaque fiche au milieu de la forme cliquée."""
+    x, y = 33900, 23300
+    pans = [{"s": 80.5, "n": 23, "h": "9998770-"}]
+    proprietes = {1: {"c": 2, "n": 23, "motif": "", "u": "Résidentiel", "s": 80.5, "co": "73008", "rnb": "ABC",
+                      "cl": "[80,0,0]", "pans": json.dumps(pans)},
+                  2: {"c": -1, "n": 0, "motif": "recent", "u": "", "s": 40.0, "co": "73008", "rnb": "",
+                      "cl": "[0,0,0]", "pans": "[]", "h": "#" * 60}}
+    # Le bâtiment 1 est à cheval sur deux tuiles, et chacune n'en montre que sa part
+    formes = {(x, y): {1: rectangle(x, y, 16, 0.9, 0.4, 1 + 1 / 64, 0.45), 2: rectangle(x, y, 16, 0.1, 0.1, 0.2, 0.2)},
+              (x + 1, y): {1: rectangle(x + 1, y, 16, -1 / 64, 0.4, 0.3, 0.45)}}
+    anciennes = {}
+    for (tx, ty), objets in formes.items():
+        anciennes[tuiles.zxy_to_tileid(16, tx, ty)] = gzip.compress(mapbox_vector_tile.encode(
+            [{"name": "batiments", "features": [{"geometry": g, "properties": proprietes[k], "id": k} for k, g in objets.items()]}],
+            default_options={"quantize_bounds": tuiles.tuile_vers_web(16, tx, ty), "extents": 4096}))
+    vue = (tuiles.zxy_to_tileid(7, x >> 9, y >> 9), gzip.compress(b"vue"))
+    debuts = tuiles.ecrire_archives(tmp_path, "batiments", [vue, *anciennes.items()], "vecteur", (7, 16), 13,
+                                    (6.2, 45.6, 6.3, 45.7), "Source")
+    (tmp_path / "territoire.json").write_text(json.dumps(
+        {"nom": "Été", "bornes": [6.2, 45.6, 6.3, 45.7],
+         "archives": {"batiments": {"zooms": [7, 16], "racine": 13, "debuts": debuts}}}), encoding="utf8")
+
+    alleger.alleger(tmp_path, 1)
+
+    octets = (tmp_path / "territoire.json").read_bytes()
+    assert octets[:2] == b"\x1f\x8b"
+    territoire = tuiles.lire_territoire_publie(tmp_path / "territoire.json")
+    assert territoire["nom"] == "Été" and territoire["archives"]["fiches"]["zooms"] == [17, 17]
+    with open(tmp_path / "batiments-0.pmtiles", "rb") as v, open(tmp_path / "fiches-0.pmtiles", "rb") as d:
+        batiments, fiches = Reader(MmapSource(v)), Reader(MmapSource(d))
+        assert batiments.metadata()["attribution"] == "Source"
+        assert batiments.get(7, x >> 9, y >> 9) == vue[1]
+        for (tx, ty), objets in formes.items():
+            avant = mapbox_vector_tile.decode(gzip.decompress(anciennes[tuiles.zxy_to_tileid(16, tx, ty)]))
+            apres = mapbox_vector_tile.decode(gzip.decompress(batiments.get(16, tx, ty)))
+            for a, b in zip(avant["batiments"]["features"], apres["batiments"]["features"], strict=True):
+                assert a["geometry"] == b["geometry"] and a["id"] == b["id"]
+                assert b["properties"] == {k: a["properties"][k] for k in ("c", "s", "rnb")}
+            for k, forme in objets.items():
+                xa, ya, xb, yb = forme.bounds
+                milieu = ((xa + xb) / 2, (ya + yb) / 2) * 2
+                (cx, cy), = tuiles.tuiles_couvrant(milieu, 17)
+                fiche = json.loads(gzip.decompress(fiches.get(17, cx, cy)))[str(k)]
+                assert fiche["pans"] == json.loads(proprietes[k]["pans"]) and fiche["co"] == "73008"
+                assert fiche.get("h") == proprietes[k].get("h")
+
+    alleger.alleger(tmp_path, 1)  # une seconde fois : rien ne change
+    assert (tmp_path / "territoire.json").read_bytes() == octets
 
 
 def test_vue_d_ensemble(dalle, tmp_path):

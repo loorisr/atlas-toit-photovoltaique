@@ -8,7 +8,8 @@ On cherche son adresse, on clique sur son toit, et on voit combien de panneaux i
 
 ```
 données ouvertes ──► outil (hors ligne) ──► potentiel-*.pmtiles   image de l'ensoleillement
-                                            batiments-*.pmtiles   toits, pans, panneaux posés
+                                            batiments-*.pmtiles   forme et classe des toits
+                                            fiches-*.pmtiles      détail d'un toit, lu au clic : pans, panneaux posés
                                             territoire.json       climat, réglages, bilan par commune
                                                   │
                                                   ▼
@@ -77,12 +78,24 @@ Mesuré avec 4 cœurs :
 
 Comptez environ 0,8 Ko publié par bâtiment.
 
+### Convertir des données déjà publiées
+
+Avant la séparation des fiches, les tuiles de bâtiments portaient le détail de tous les pans, et chaque visiteur le téléchargeait pour tous les toits à l'écran. Le site lit encore ces données. Pour les convertir sur place, sans refaire le calcul :
+
+```bash
+cadastre-solaire alleger dossier/savoie dossier/isere      # dossiers qui contiennent territoire.json
+```
+
+Une même promenade dans Chambéry passe ainsi de 4 à 1,9 Mo téléchargés. La taille totale ne change pas. Comptez une à deux minutes pour 600 000 bâtiments.
+En renvoyant les fichiers, retirez du stockage les archives `batiments-*` devenues inutiles : il y en a moins qu'avant.
+
 ## Mettre en ligne
 
 Le dossier `site/` se dépose tel quel sur n'importe quel hébergement qui accepte les requêtes `Range` (GitHub Pages, Netlify, Cloudflare, OVH, Nginx, Apache…).
 Pour GitHub Pages, activez *Settings → Pages → Source : GitHub Actions* ; le workflow `site.yml` publie alors à chaque changement sur `main`.
 
 GitHub Pages limite un site à 1 Go, d'où un stockage à part pour les données. Le nôtre est un espace Scaleway (`atlas-toit-photovoltaique`, région `fr-par`), rempli par le dépôt privé `atlas-toit-donnees` : à chaque envoi, un workflow y copie les fichiers. Tout stockage convient s'il accepte les requêtes `Range` et si ses règles CORS autorisent l'adresse du site et exposent l'en-tête `ETag`.
+`territoire.json` est écrit compressé (gzip), car un tel stockage ne compresse pas ce qu'il envoie : le site le reconnaît, sans réglage à faire.
 
 Tant que Pages n'est pas activé, le workflow se limite aux tests. Après l'activation, lancez-le une fois à la main (*Actions → Site → Run workflow*).
 
