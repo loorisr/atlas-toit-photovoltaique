@@ -43,36 +43,19 @@ Le dépôt `atlas-toit-donnees` ne garde alors que les réglages et l'historique
 
 ### Le climat, à lancer en premier
 
-Il manque environ 2 330 points, si les départements voisins partagent les leurs (3 200 sinon). Sources comparées le 30 décembre :
+Le rayonnement vient du satellite SARAH-3. Le demander point par point à Open-Meteo prendrait 12 à 25 jours pour la France.
+**Solution proposée : télécharger une seule fois les fichiers officiels chez CM SAF**, découpés sur la France. C'est gratuit, avec un compte.
 
-| Source | Données | Durée pour la France | Avis |
-|---|---|---|---|
-| **Fichiers SARAH-3 officiels**, commandés chez CM SAF | Le satellite utilisé aujourd'hui, à la source, toutes les 30 minutes | Une commande ou deux, délai de préparation inconnu | **Premier choix** : gratuit, découpable sur la France, sans quota par point |
-| PVGIS (Commission européenne) | SARAH-3, point par point | Quelques heures en théorie : 30 requêtes par seconde, sans compte | Plan B, indisponible jusqu'au 3 janvier inclus |
-| Open-Meteo, API actuelle | SARAH-3, point par point | 18 jours, ou 12 sans demander le diffus | Plan C, sans rien changer d'autre |
-| Copernicus CAMS | Autre calcul, aussi par satellite | Environ 5 jours : 500 requêtes par jour, avec un compte | Possible, mais les 8 premiers départements seraient moins comparables |
-| Bucket AWS d'Open-Meteo | Pas de satellite, seulement des modèles météo (ERA5, IFS, AROME…) | Quelques heures | **Non** : ERA5, le seul testé, se trompe en montagne |
+La commande à passer, le code à écrire, les contrôles et les solutions de repli sont dans [CLIMAT-SARAH3.md](CLIMAT-SARAH3.md).
 
-**Obtenir SARAH-3 à la source**, deux portes officielles et gratuites, avec un compte :
+### Notes pour coder les points 1 et 2
 
-- **[CM SAF](https://wui.cmsaf.eu/safira/action/viewProduktSearch)** : on choisit les produits SIS (global) et SID (direct), les années 2014 à 2023 et la zone. Pour la France seule, compter 10 à 20 Go (estimation).
-- **[Data Store d'EUMETSAT](https://data.eumetsat.int/data/map/EO:EUM:DAT:0863)** : téléchargement par programme, 10 To par jour au plus. Mais chaque fichier couvre l'Europe et l'Afrique : 1,1 To pour 10 ans, à découper soi-même.
-
-Ces fichiers donnent des mesures à un instant précis, pas des moyennes sur l'heure : l'outil devra faire la conversion. Mention obligatoire : « copyright (année) EUMETSAT ».
-
-**Pourquoi pas le bucket AWS :** ERA5 découpe la France en mailles de 25 km environ. Écart avec le satellite sur l'année 2021 :
-
-| Lieu | Rayonnement total | Rayonnement direct |
-|---|---|---|
-| Paris | −1 % | +13 % |
-| Marseille | −1 % | +8 % |
-| Nice | −4 % | +4 % |
-| Chambéry | −3 % | +5 % |
-| **Chamonix** | **+14 %** | **+32 %** |
-
-**Avant de changer de source**, comparer 10 points déjà calculés, dont 3 en montagne : l'écart annuel doit rester sous 2 %.
-
-**Avec Open-Meteo**, le diffus se déduit du total et du direct : ne plus le demander économise un tiers du quota. Le lancer depuis une connexion personnelle : le quota semble compté par adresse, et celle d'un serveur partagé peut être déjà épuisée par d'autres.
+- **Chaque dalle est indépendante.** Son relevé contient déjà sa marge de 120 m : l'effacer après le calcul ne gêne pas les voisines. Les fichiers à effacer sont `cache/mns/{kx}_{ky}_{marge}.z` et `cache/sol/{kx}_{ky}_{marge}.z`.
+- **Le téléchargement à la demande existe déjà.** `traiter_dalle()` (`calcul.py`) appelle `dalle_mns()` et `dalle_sol()`, qui vont chercher la dalle si elle manque. Effacer les deux fichiers dans `_calculer_dalle()` (`__main__.py`), après l'enregistrement du résultat, est donc le chemin le plus court.
+- **`telecharger` doit changer.** Aujourd'hui, il récupère toutes les dalles avant le calcul : dans ce mode, il doit sauter cette partie, sinon il reprendrait aussi les dalles déjà calculées et effacées.
+- **La reprise marche déjà sur une même machine** : `calculer` saute les dalles qui ont un résultat. Il reste à sauvegarder `cache/resultats/<slug>/` ailleurs pour changer de machine.
+- **Attention à la vitesse** : le nombre de téléchargements simultanés devient égal au nombre de processus. Avec 4, compter 0,57 dalle par seconde au lieu de 0,89.
+- **Modifier `calcul.py`, `noyaux.py` ou `soleil.py` relance tout le calcul**, car leur contenu entre dans l'empreinte des résultats.
 
 ## Étape 3 : choisir où calculer
 
@@ -173,7 +156,7 @@ Une visite est comptée à 1,6 Mo (promenade dans Chambéry). Les prix de Scalew
 | Risque | Parade |
 |---|---|
 | L'IGN limite ou bloque les téléchargements | Prévenir avant, ralentir, reprise automatique |
-| Les fichiers SARAH-3 ne conviennent pas | PVGIS, sinon Open-Meteo en 12 à 18 jours |
+| Les fichiers SARAH-3 ne conviennent pas | PVGIS, sinon Open-Meteo en 12 à 25 jours |
 | L'IGN termine le LiDAR HD en retard | La vague 3 ne bloque pas les autres |
 | Erreur découverte après publication | Dossiers datés : revenir à la version précédente |
 | Facture en cas d'abus ou de succès soudain | Alerte de budget Scaleway ; passage à Cloudflare R2, sans frais de trafic |
@@ -201,6 +184,6 @@ Une visite est comptée à 1,6 Mo (promenade dans Chambéry). Les prix de Scalew
 - **Toits :** 49,6 millions de bâtiments comptés dans la BD TOPO, département par département, multipliés par la part publiée dans les 8 premiers (70 %).
 - **Durée :** 2 950 km² par heure, d'après l'enchaînement du Rhône, des Alpes-Maritimes, des Bouches-du-Rhône et de Paris. Selon la méthode, le total va de 85 à 175 heures ; le plan retient la valeur prudente.
 - **Stockage :** 836 octets par toit, moyenne des 8 départements en ligne.
-- **Climat :** coût lu dans les réponses d'Open-Meteo (78,3 appels pour 10 ans et 3 variables, 52,2 pour 2). ERA5 lu directement dans le bucket AWS. Limites de [PVGIS](https://joint-research-centre.ec.europa.eu/photovoltaic-geographical-information-system-pvgis/getting-started-pvgis/api-non-interactive-service_en) et de [CAMS](https://forum.ecmwf.int/t/cams-solar-radiation-timeseries-new-data-availability-and-request-limits-on-ads/14735) lues sur leurs sites, pas testées. SARAH-3 : tailles et années lues dans le catalogue d'EUMETSAT, conditions dans le [manuel](https://www.geo.uni-hamburg.de/en/service/icdc/data/land/docs-land/saf-cm-dwd-pum-meteosat-hel-sarah-3-3.pdf) ; le formulaire de commande, réservé aux inscrits, n'a pas été vu.
+- **Climat :** voir [CLIMAT-SARAH3.md](CLIMAT-SARAH3.md).
 - **LiDAR HD :** interrogation directe du service utilisé par l'outil, sur 1 471 communes.
 - **Limites des services :** [GitHub Actions](https://docs.github.com/en/actions/reference/limits), [machines GitHub](https://docs.github.com/en/actions/reference/runners/github-hosted-runners), [dépôts GitHub](https://docs.github.com/en/repositories/creating-and-managing-repositories/repository-limits), [GitHub Pages](https://docs.github.com/en/pages/getting-started-with-github-pages/github-pages-limits), [Open-Meteo](https://open-meteo.com/en/pricing), [Scaleway](https://www.scaleway.com/en/pricing/storage/).
