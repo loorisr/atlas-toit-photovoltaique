@@ -1,5 +1,5 @@
-import { adressesDe, batimentsDe, commune, departement, identifiants, libelle } from "./adresse.js";
-import { choisirTerritoire } from "./territoire.js";
+import { adressesDe, batimentsDe, commune, departement, filtres, identifiants, libelle, reunir } from "./adresse.js";
+import { choisirTerritoire, parDistance } from "./territoire.js";
 import * as maplibre from "./vendor/maplibre-gl.mjs";
 import {
   VOITURE_KWH_KM, bilan, chauffeEau, conseiller, consommation, panManuel, panneaux, pansRetenus, productionPan, rentabilite, repartir, somme, surfacesParClasse,
@@ -364,7 +364,8 @@ function brancherRecherche() {
     const code = commune(f.properties.citycode);
     return codes.has(code) ? territoire : territoires.find((t) => t.slug !== territoire.slug && t.departements.includes(departement(code)));
   };
-  const departements = new Set([...[...codes].map(departement), ...territoires.flatMap((t) => t.departements)]);
+  /** Départements de l'atlas : ceux de la page d'abord, puis du plus proche au plus lointain. */
+  const departements = ({ lat, lng }) => [...new Set([...[...codes].map(departement), ...parDistance(territoires, lat, lng).flatMap((t) => t.departements)])];
   let resultats = [];
   let actif = -1;
   let attente;
@@ -381,12 +382,14 @@ function brancherRecherche() {
     const texte = champ.value.trim();
     const moi = ++numero;
     if (texte.length < 3) { resultats = []; fermer(); return; }
-    const { lat, lng } = carte.getCenter();
-    const p = new URLSearchParams({ q: texte, limit: 20, autocomplete: 1, index: "address", lat, lon: lng });
-    p.set("depcode", [...departements].join(",")); // sinon, les homonymes du reste de la France prennent toute la place
-    const r = await lire(`${GEOCODAGE}/search?${p}`);
+    const centre = carte.getCenter();
+    const reponses = await Promise.all(filtres(departements(centre)).map((filtre) => {
+      const p = new URLSearchParams({ q: texte, limit: 20, autocomplete: 1, index: "address", lat: centre.lat, lon: centre.lng });
+      if (filtre) p.set("depcode", filtre.join(",")); // sinon, les homonymes du reste de la France prennent toute la place
+      return lire(`${GEOCODAGE}/search?${p}`);
+    }));
     if (moi !== numero) return;
-    resultats = r.features.filter(territoireDe).slice(0, 6);
+    resultats = reunir(reponses.map((r) => r.features)).filter(territoireDe).slice(0, 6);
     liste.replaceChildren(...resultats.map((f, i) => {
       const li = document.createElement("li");
       li.id = `proposition-${i}`;
@@ -398,7 +401,8 @@ function brancherRecherche() {
     liste.hidden = !resultats.length;
     champ.setAttribute("aria-expanded", String(resultats.length > 0));
     surligner(-1);
-    annoncer(resultats.length ? "" : `Aucune adresse trouvée dans les départements de l’atlas : ${new Intl.ListFormat("fr").format(territoires.map((t) => t.nom))}.`);
+    const couverts = territoires.length > 10 ? `les ${territoires.length} départements de l’atlas` : `les départements de l’atlas : ${new Intl.ListFormat("fr").format(territoires.map((t) => t.nom))}`;
+    annoncer(resultats.length ? "" : `Aucune adresse trouvée dans ${couverts}.`);
   }
   const chercherSansEchec = () => chercher().catch(() => {
     annoncer("La recherche d’adresse ne répond pas. Vous pouvez naviguer directement sur la carte.");

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { choisirTerritoire } from "../territoire.js";
+import { choisirTerritoire, parDistance } from "../territoire.js";
 
 const TOUS = [
   { slug: "savoie", bornes: [5.62, 45.05, 7.19, 45.94] },
@@ -23,4 +23,11 @@ test("sinon, le premier", () => {
   assert.equal(choix("", ""), "savoie");
   assert.equal(choix("?territoire=inconnu", "#carte=12/48.85/2.35"), "savoie");
   assert.equal(choix("", "#carte=abc"), "savoie");
+});
+
+test("les territoires sont triés par distance, ceux sans cadre à la fin", () => {
+  const ordre = (lat, lon) => parDistance(TOUS, lat, lon).map((t) => t.slug);
+  assert.deepEqual(ordre(45.57, 5.92), ["savoie", "haute-savoie", "local"]);
+  assert.deepEqual(ordre(46.2, 6.4), ["haute-savoie", "savoie", "local"]);
+  assert.deepEqual(TOUS.map((t) => t.slug), ["savoie", "haute-savoie", "local"]); // la liste d'origine ne change pas
 });
