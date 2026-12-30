@@ -9,21 +9,21 @@
 - **Prêts à calculer :** 75 départements. Les 13 autres attendent la fin du relevé LiDAR HD de l'IGN.
 - **Calcul :** environ 175 heures de machine, soit 7 à 8 jours en continu.
 - **Stockage final :** environ 29 Go, moins de 0,50 € par mois.
-- **À régler avant tout :** la recherche d'adresse tombe en panne au 11e département, et l'outil doit apprendre à effacer les relevés au fil du calcul.
+- **À régler avant tout :** l'outil doit apprendre à effacer les relevés au fil du calcul. La recherche d'adresse, qui serait tombée en panne au 11e département, est corrigée.
 
 ## Ce qui bloque aujourd'hui
 
 | | Problème | Constat | Solution |
 |---|---|---|---|
-| 1 | **Recherche d'adresse** | Le service de l'IGN refuse plus de 10 départements par requête (erreur 400, testée). Le site les envoie tous, et il y en a déjà 8. | Ne plus envoyer la liste au-delà de 10, et trier les réponses dans le navigateur |
+| 1 | **Recherche d'adresse** : réglé | Le service de l'IGN refuse plus de 10 départements par requête | Le site interroge les 10 départements les plus proches et toute la France, puis réunit les réponses. Testé avec 8, 30 et 96 départements |
 | 2 | **Disque** | La Savoie seule remplit 42 Go de cache | Effacer chaque relevé dès que sa dalle est calculée |
 | 3 | **Dépôt git des données** | `atlas-toit-donnees` pèse 4,2 Go. GitHub conseille 10 Go au plus et refuse les envois de plus de 2 Go | Envoyer de l'outil vers Scaleway, sans passer par git |
-| 4 | **Quota climat** | Open-Meteo compte 261 appels par point climatique (10 ans d'heures), pour 10 000 gratuits par jour | Récupérer tout le climat une seule fois, à l'avance |
+| 4 | **Quota climat** | Open-Meteo compte 78 appels par point climatique (10 ans d'heures), pour 10 000 gratuits par jour | Passer par PVGIS, ou récupérer tout le climat une seule fois, à l'avance |
 | 5 | **LiDAR HD incomplet** | 13 départements ont des trous (liste plus bas) | Les traiter en dernier |
 
 ## Étape 1 : préparer le site
 
-1. **Corriger la recherche d'adresse** (blocage 1). À faire même si le reste attend.
+1. ~~Corriger la recherche d'adresse~~ : fait.
 2. **Créer une page d'accueil France.** Aujourd'hui, le site ouvre la Savoie par défaut. Il faut une carte des départements cliquable, avec les totaux nationaux, tirée d'un petit fichier `france.json`.
 3. **Remplacer la liste de liens « Ailleurs »**, illisible avec 96 noms, par cette carte et une liste déroulante.
 4. **Afficher les départements à venir** en gris, avec la raison : « relevé de l'IGN pas encore publié ».
@@ -34,7 +34,7 @@ Chaque département garde sa propre carte. Une carte continue, sans coupure aux 
 
 1. **Calcul au fil de l'eau** : télécharger une dalle, la calculer, l'effacer. Le disque nécessaire doit rester sous 10 Go.
 2. **Reprise** : un calcul interrompu repart de la dernière dalle terminée, même sur une autre machine. Les résultats intermédiaires sont donc mis à l'abri régulièrement.
-3. **Climat à part** : une commande qui récupère tous les points manquants en respectant le quota.
+3. **Climat à part** : une commande qui récupère tous les points manquants, une fois pour toutes.
 4. **Envoi direct vers Scaleway**, dans un dossier daté (`gironde/2027-01/`). Le site ne bascule qu'une fois le dossier complet, en changeant une ligne de `territoires.json`. Plus de moment où la carte et les fiches ne correspondent pas, et retour en arrière immédiat.
 5. **Contrôle automatique avant publication** (voir plus bas).
 6. **Générer les 88 fichiers `.toml` et les lignes de `territoires.json`** au lieu de les écrire à la main.
@@ -43,12 +43,29 @@ Le dépôt `atlas-toit-donnees` ne garde alors que les réglages et l'historique
 
 ### Le climat, à lancer en premier
 
-Il manque environ 3 200 points, soit 836 000 appels au sens d'Open-Meteo : 84 jours au rythme gratuit officiel.
-Les 222 points déjà récupérés représentent 58 000 appels en très peu de jours, sans blocage : la règle ne semble pas appliquée strictement, mais il ne faut pas compter dessus.
+Il manque environ 2 330 points, si les départements voisins partagent les leurs (3 200 sinon). Sources comparées le 30 décembre :
 
-- **Partager les points entre départements voisins** : 2 330 points à récupérer au lieu de 3 200.
-- **Si le quota bloque**, élargir la maille de 15 à 25 km : 976 points pour toute la France, environ 25 jours. À vérifier d'abord en montagne, où le climat change vite.
-- **Solution de secours** : télécharger les fichiers SARAH-3 à la source, chez EUMETSAT CM SAF.
+| Source | Données | Durée pour la France | Avis |
+|---|---|---|---|
+| **PVGIS** (Commission européenne) | Satellite SARAH-3, le même qu'aujourd'hui | Quelques heures en théorie : 30 requêtes par seconde, sans compte | **Premier choix**, mais service indisponible jusqu'au 3 janvier inclus |
+| **Open-Meteo, API actuelle** | Satellite SARAH-3 | 18 jours, ou 12 sans demander le diffus | **Repli**, sans rien changer d'autre |
+| Copernicus CAMS | Autre calcul, aussi par satellite | Environ 5 jours : 500 requêtes par jour, avec un compte | Possible, mais les 8 premiers départements ne seraient plus comparables |
+| Bucket AWS d'Open-Meteo | Pas de satellite, seulement des modèles météo (ERA5, IFS, AROME…) | Quelques heures | **Non** : ERA5, le seul testé, se trompe en montagne |
+| Fichiers SARAH-3 d'EUMETSAT | Satellite, à la source | Inconnue | Dernier recours : archive mondiale de 12 To |
+
+**Pourquoi pas le bucket AWS :** ERA5 découpe la France en mailles de 25 km environ. Écart avec le satellite sur l'année 2021 :
+
+| Lieu | Rayonnement total | Rayonnement direct |
+|---|---|---|
+| Paris | −1 % | +13 % |
+| Marseille | −1 % | +8 % |
+| Nice | −4 % | +4 % |
+| Chambéry | −3 % | +5 % |
+| **Chamonix** | **+14 %** | **+32 %** |
+
+**Avant d'adopter PVGIS**, comparer 10 points déjà calculés, dont 3 en montagne : l'écart annuel doit rester sous 2 %. Vérifier aussi si ses valeurs sont des moyennes sur l'heure ou des mesures à un instant donné.
+
+**Avec Open-Meteo**, le diffus se déduit du total et du direct : ne plus le demander économise un tiers du quota. Le lancer depuis une connexion personnelle : le quota semble compté par adresse, et celle d'un serveur partagé peut être déjà épuisée par d'autres.
 
 ## Étape 3 : choisir où calculer
 
@@ -149,7 +166,7 @@ Une visite est comptée à 1,6 Mo (promenade dans Chambéry). Les prix de Scalew
 | Risque | Parade |
 |---|---|
 | L'IGN limite ou bloque les téléchargements | Prévenir avant, ralentir, reprise automatique |
-| Le quota climat bloque tout | Le lancer en premier, maille de 25 km ou fichiers SARAH-3 |
+| PVGIS ne revient pas ou ne convient pas | Open-Meteo, 12 à 18 jours, lancé en premier |
 | L'IGN termine le LiDAR HD en retard | La vague 3 ne bloque pas les autres |
 | Erreur découverte après publication | Dossiers datés : revenir à la version précédente |
 | Facture en cas d'abus ou de succès soudain | Alerte de budget Scaleway ; passage à Cloudflare R2, sans frais de trafic |
@@ -165,8 +182,8 @@ Une visite est comptée à 1,6 Mo (promenade dans Chambéry). Les prix de Scalew
 
 ## Ordre de marche
 
-1. Corriger la recherche d'adresse.
-2. Lancer la récupération du climat, qui peut durer des semaines.
+1. ~~Corriger la recherche d'adresse~~ : fait.
+2. Tester PVGIS dès son retour, puis récupérer le climat.
 3. Écrire à l'IGN.
 4. Adapter l'outil (étape 2), puis la page France (étape 1).
 5. Pilote, puis vagues 1 et 2.
@@ -177,5 +194,6 @@ Une visite est comptée à 1,6 Mo (promenade dans Chambéry). Les prix de Scalew
 - **Toits :** 49,6 millions de bâtiments comptés dans la BD TOPO, département par département, multipliés par la part publiée dans les 8 premiers (70 %).
 - **Durée :** 2 950 km² par heure, d'après l'enchaînement du Rhône, des Alpes-Maritimes, des Bouches-du-Rhône et de Paris. Selon la méthode, le total va de 85 à 175 heures ; le plan retient la valeur prudente.
 - **Stockage :** 836 octets par toit, moyenne des 8 départements en ligne.
+- **Climat :** coût lu dans les réponses d'Open-Meteo (78,3 appels pour 10 ans et 3 variables, 52,2 pour 2). ERA5 lu directement dans le bucket AWS. Limites de [PVGIS](https://joint-research-centre.ec.europa.eu/photovoltaic-geographical-information-system-pvgis/getting-started-pvgis/api-non-interactive-service_en) et de [CAMS](https://forum.ecmwf.int/t/cams-solar-radiation-timeseries-new-data-availability-and-request-limits-on-ads/14735) lues sur leurs sites, pas testées.
 - **LiDAR HD :** interrogation directe du service utilisé par l'outil, sur 1 471 communes.
 - **Limites des services :** [GitHub Actions](https://docs.github.com/en/actions/reference/limits), [machines GitHub](https://docs.github.com/en/actions/reference/runners/github-hosted-runners), [dépôts GitHub](https://docs.github.com/en/repositories/creating-and-managing-repositories/repository-limits), [GitHub Pages](https://docs.github.com/en/pages/getting-started-with-github-pages/github-pages-limits), [Open-Meteo](https://open-meteo.com/en/pricing), [Scaleway](https://www.scaleway.com/en/pricing/storage/).
