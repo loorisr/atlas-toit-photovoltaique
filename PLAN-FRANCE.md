@@ -18,7 +18,7 @@
 | 1 | **Recherche d'adresse** : réglé | Le service de l'IGN refuse plus de 10 départements par requête | Le site interroge les 10 départements les plus proches et toute la France, puis réunit les réponses. Testé avec 8, 30 et 96 départements |
 | 2 | **Disque** | La Savoie seule remplit 42 Go de cache | Effacer chaque relevé dès que sa dalle est calculée |
 | 3 | **Dépôt git des données** | `atlas-toit-donnees` pèse 4,2 Go. GitHub conseille 10 Go au plus et refuse les envois de plus de 2 Go | Envoyer de l'outil vers Scaleway, sans passer par git |
-| 4 | **Quota climat** | Open-Meteo compte 78 appels par point climatique (10 ans d'heures), pour 10 000 gratuits par jour | Passer par PVGIS, ou récupérer tout le climat une seule fois, à l'avance |
+| 4 | **Quota climat** | Open-Meteo compte 78 appels par point climatique (10 ans d'heures), pour 10 000 gratuits par jour | Télécharger une seule fois les fichiers SARAH-3 officiels, découpés sur la France |
 | 5 | **LiDAR HD incomplet** | 13 départements ont des trous (liste plus bas) | Les traiter en dernier |
 
 ## Étape 1 : préparer le site
@@ -47,11 +47,18 @@ Il manque environ 2 330 points, si les départements voisins partagent les leurs
 
 | Source | Données | Durée pour la France | Avis |
 |---|---|---|---|
-| **PVGIS** (Commission européenne) | Satellite SARAH-3, le même qu'aujourd'hui | Quelques heures en théorie : 30 requêtes par seconde, sans compte | **Premier choix**, mais service indisponible jusqu'au 3 janvier inclus |
-| **Open-Meteo, API actuelle** | Satellite SARAH-3 | 18 jours, ou 12 sans demander le diffus | **Repli**, sans rien changer d'autre |
-| Copernicus CAMS | Autre calcul, aussi par satellite | Environ 5 jours : 500 requêtes par jour, avec un compte | Possible, mais les 8 premiers départements ne seraient plus comparables |
+| **Fichiers SARAH-3 officiels**, commandés chez CM SAF | Le satellite utilisé aujourd'hui, à la source, toutes les 30 minutes | Une commande ou deux, délai de préparation inconnu | **Premier choix** : gratuit, découpable sur la France, sans quota par point |
+| PVGIS (Commission européenne) | SARAH-3, point par point | Quelques heures en théorie : 30 requêtes par seconde, sans compte | Plan B, indisponible jusqu'au 3 janvier inclus |
+| Open-Meteo, API actuelle | SARAH-3, point par point | 18 jours, ou 12 sans demander le diffus | Plan C, sans rien changer d'autre |
+| Copernicus CAMS | Autre calcul, aussi par satellite | Environ 5 jours : 500 requêtes par jour, avec un compte | Possible, mais les 8 premiers départements seraient moins comparables |
 | Bucket AWS d'Open-Meteo | Pas de satellite, seulement des modèles météo (ERA5, IFS, AROME…) | Quelques heures | **Non** : ERA5, le seul testé, se trompe en montagne |
-| Fichiers SARAH-3 d'EUMETSAT | Satellite, à la source | Inconnue | Dernier recours : archive mondiale de 12 To |
+
+**Obtenir SARAH-3 à la source**, deux portes officielles et gratuites, avec un compte :
+
+- **[CM SAF](https://wui.cmsaf.eu/safira/action/viewProduktSearch)** : on choisit les produits SIS (global) et SID (direct), les années 2014 à 2023 et la zone. Pour la France seule, compter 10 à 20 Go (estimation).
+- **[Data Store d'EUMETSAT](https://data.eumetsat.int/data/map/EO:EUM:DAT:0863)** : téléchargement par programme, 10 To par jour au plus. Mais chaque fichier couvre l'Europe et l'Afrique : 1,1 To pour 10 ans, à découper soi-même.
+
+Ces fichiers donnent des mesures à un instant précis, pas des moyennes sur l'heure : l'outil devra faire la conversion. Mention obligatoire : « copyright (année) EUMETSAT ».
 
 **Pourquoi pas le bucket AWS :** ERA5 découpe la France en mailles de 25 km environ. Écart avec le satellite sur l'année 2021 :
 
@@ -63,7 +70,7 @@ Il manque environ 2 330 points, si les départements voisins partagent les leurs
 | Chambéry | −3 % | +5 % |
 | **Chamonix** | **+14 %** | **+32 %** |
 
-**Avant d'adopter PVGIS**, comparer 10 points déjà calculés, dont 3 en montagne : l'écart annuel doit rester sous 2 %. Vérifier aussi si ses valeurs sont des moyennes sur l'heure ou des mesures à un instant donné.
+**Avant de changer de source**, comparer 10 points déjà calculés, dont 3 en montagne : l'écart annuel doit rester sous 2 %.
 
 **Avec Open-Meteo**, le diffus se déduit du total et du direct : ne plus le demander économise un tiers du quota. Le lancer depuis une connexion personnelle : le quota semble compté par adresse, et celle d'un serveur partagé peut être déjà épuisée par d'autres.
 
@@ -166,7 +173,7 @@ Une visite est comptée à 1,6 Mo (promenade dans Chambéry). Les prix de Scalew
 | Risque | Parade |
 |---|---|
 | L'IGN limite ou bloque les téléchargements | Prévenir avant, ralentir, reprise automatique |
-| PVGIS ne revient pas ou ne convient pas | Open-Meteo, 12 à 18 jours, lancé en premier |
+| Les fichiers SARAH-3 ne conviennent pas | PVGIS, sinon Open-Meteo en 12 à 18 jours |
 | L'IGN termine le LiDAR HD en retard | La vague 3 ne bloque pas les autres |
 | Erreur découverte après publication | Dossiers datés : revenir à la version précédente |
 | Facture en cas d'abus ou de succès soudain | Alerte de budget Scaleway ; passage à Cloudflare R2, sans frais de trafic |
@@ -183,7 +190,7 @@ Une visite est comptée à 1,6 Mo (promenade dans Chambéry). Les prix de Scalew
 ## Ordre de marche
 
 1. ~~Corriger la recherche d'adresse~~ : fait.
-2. Tester PVGIS dès son retour, puis récupérer le climat.
+2. Créer le compte CM SAF et commander SARAH-3 sur la France.
 3. Écrire à l'IGN.
 4. Adapter l'outil (étape 2), puis la page France (étape 1).
 5. Pilote, puis vagues 1 et 2.
@@ -194,6 +201,6 @@ Une visite est comptée à 1,6 Mo (promenade dans Chambéry). Les prix de Scalew
 - **Toits :** 49,6 millions de bâtiments comptés dans la BD TOPO, département par département, multipliés par la part publiée dans les 8 premiers (70 %).
 - **Durée :** 2 950 km² par heure, d'après l'enchaînement du Rhône, des Alpes-Maritimes, des Bouches-du-Rhône et de Paris. Selon la méthode, le total va de 85 à 175 heures ; le plan retient la valeur prudente.
 - **Stockage :** 836 octets par toit, moyenne des 8 départements en ligne.
-- **Climat :** coût lu dans les réponses d'Open-Meteo (78,3 appels pour 10 ans et 3 variables, 52,2 pour 2). ERA5 lu directement dans le bucket AWS. Limites de [PVGIS](https://joint-research-centre.ec.europa.eu/photovoltaic-geographical-information-system-pvgis/getting-started-pvgis/api-non-interactive-service_en) et de [CAMS](https://forum.ecmwf.int/t/cams-solar-radiation-timeseries-new-data-availability-and-request-limits-on-ads/14735) lues sur leurs sites, pas testées.
+- **Climat :** coût lu dans les réponses d'Open-Meteo (78,3 appels pour 10 ans et 3 variables, 52,2 pour 2). ERA5 lu directement dans le bucket AWS. Limites de [PVGIS](https://joint-research-centre.ec.europa.eu/photovoltaic-geographical-information-system-pvgis/getting-started-pvgis/api-non-interactive-service_en) et de [CAMS](https://forum.ecmwf.int/t/cams-solar-radiation-timeseries-new-data-availability-and-request-limits-on-ads/14735) lues sur leurs sites, pas testées. SARAH-3 : tailles et années lues dans le catalogue d'EUMETSAT, conditions dans le [manuel](https://www.geo.uni-hamburg.de/en/service/icdc/data/land/docs-land/saf-cm-dwd-pum-meteosat-hel-sarah-3-3.pdf) ; le formulaire de commande, réservé aux inscrits, n'a pas été vu.
 - **LiDAR HD :** interrogation directe du service utilisé par l'outil, sur 1 471 communes.
 - **Limites des services :** [GitHub Actions](https://docs.github.com/en/actions/reference/limits), [machines GitHub](https://docs.github.com/en/actions/reference/runners/github-hosted-runners), [dépôts GitHub](https://docs.github.com/en/repositories/creating-and-managing-repositories/repository-limits), [GitHub Pages](https://docs.github.com/en/pages/getting-started-with-github-pages/github-pages-limits), [Open-Meteo](https://open-meteo.com/en/pricing), [Scaleway](https://www.scaleway.com/en/pricing/storage/).
