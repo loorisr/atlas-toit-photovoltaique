@@ -30,6 +30,20 @@ export const commune = (code) => ({ 751: "75056", 132: "13055" })[code.slice(0, 
 
 export const departement = (code) => code.slice(0, code.startsWith("97") ? 3 : 2);
 
+const DEPARTEMENTS_MAX = 10; // au-delà, le service d'adresses refuse la requête
+
+/**
+ * Filtres de départements à demander ensemble au service d'adresses. `departements` est trié du plus proche au plus lointain.
+ * S'il y en a trop pour un seul filtre : les plus proches, sinon noyés parmi les rues du même nom, et toute la France (`null`).
+ */
+export const filtres = (departements) => (departements.length <= DEPARTEMENTS_MAX ? [departements] : [departements.slice(0, DEPARTEMENTS_MAX), null]);
+
+/** Réunit les réponses de ces demandes, sans doublon, de la plus à la moins pertinente. */
+export function reunir(reponses) {
+  if (reponses.length === 1) return reponses[0];
+  return [...new Map(reponses.flat().map((f) => [f.properties.id, f])).values()].sort((a, b) => b.properties.score - a.properties.score);
+}
+
 const NUMEROS_MAX = 3; // au-delà, on écrit « 20 à 32 »
 
 /** « 139 Avenue de Saint Simond », « 5, 25 et 29 Rue du Casino »… ou null. Ne garde que la rue la plus représentée. */

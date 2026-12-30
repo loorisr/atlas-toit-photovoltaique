@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { adressesDe, batimentsDe, commune, departement, identifiants, libelle } from "../adresse.js";
+import { adressesDe, batimentsDe, commune, departement, filtres, identifiants, libelle, reunir } from "../adresse.js";
 
 const a = (street_number, street, street_rep = null) => ({ id: `${street_number}${street_rep}${street}`, street_number, street_rep, street });
 
@@ -45,4 +45,18 @@ test("commune et département d'une adresse, arrondissements compris", () => {
   assert.deepEqual(["75104", "13201", "13216", "69382"].map(commune), ["75056", "13055", "13055", "69123"]);
   assert.deepEqual(["13001", "69123", "73008", "38185"].map(commune), ["13001", "69123", "73008", "38185"]);
   assert.deepEqual(["01004", "2A004", "97411"].map(departement), ["01", "2A", "974"]);
+});
+
+test("au-delà de dix départements, les plus proches puis toute la France", () => {
+  const n = (k) => Array.from({ length: k }, (_, i) => String(i + 1).padStart(2, "0"));
+  assert.deepEqual(filtres(n(10)), [n(10)]);
+  assert.deepEqual(filtres(n(11)), [n(10), null]);
+  assert.deepEqual(filtres(n(96)), [n(10), null]);
+});
+
+test("les réponses sont réunies sans doublon, la plus pertinente d'abord", () => {
+  const f = (id, score) => ({ properties: { id, score } });
+  const ids = (reponses) => reunir(reponses).map((x) => x.properties.id);
+  assert.deepEqual(ids([[f("a", 0.7), f("b", 0.6)], [f("c", 0.95), f("a", 0.7)]]), ["c", "a", "b"]);
+  assert.deepEqual(ids([[f("a", 0.6), f("b", 0.7)]]), ["a", "b"]); // une seule réponse : l'ordre du service est gardé
 });
