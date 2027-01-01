@@ -3,6 +3,12 @@
 Un cadastre solaire gratuit, au code ouvert et sans usage commercial, pour n'importe quel territoire de France métropolitaine couvert par le LiDAR HD de l'IGN.
 On cherche son adresse, on clique sur son toit, et on voit combien de panneaux il peut porter, ce qu'ils produiraient et ce qu'ils rapporteraient.
 
+**[Ouvrir l'atlas](https://loorisr.github.io/atlas-toit-photovoltaique/)**
+
+![Toits de Chambéry colorés selon leur ensoleillement](site/apercu.jpg)
+
+![Fiche d'un toit de Chambéry : panneaux posés, production et durée de remboursement](captures/fiche.jpg)
+
 - **`site/`** : une page statique. Ni serveur d'application, ni base de données, ni clé d'API, ni étape de construction.
 - **`outil/`** : un programme Python hors ligne qui télécharge les données ouvertes, calcule tout et écrit les fichiers de `site/data/`.
 
